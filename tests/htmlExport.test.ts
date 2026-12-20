@@ -118,7 +118,8 @@ function extractDataJson(html: string): {
 describe('HTML Export Options', () => {
   const result = makeSampleResult();
 
-  test('default options include all 7 sections, links, traces, status, assignee, and valid JS', () => {
+  test('default options omit #sec-list (includeIssueList: false) and preserve 6 summary sections and valid JS', () => {
+    expect(DEFAULT_HTML_EXPORT_OPTIONS.includeIssueList).toBe(false);
     const { html, filename } = buildStandaloneHTMLReport(
       result,
       '2026-03',
@@ -130,7 +131,48 @@ describe('HTML Export Options', () => {
     expect(filename).toBe('jira_qa_report_2026-03_2026-03.html');
     expect(() => new Function(extractInlineScript(html))).not.toThrow();
 
-    // All 7 section IDs & sequential numbers
+    for (const id of [
+      'sec-monthly',
+      'sec-services',
+      'sec-rounds',
+      'sec-heatmap',
+      'sec-breakdown',
+      'sec-round-table',
+    ]) {
+      expect(html).toContain(`id="${id}"`);
+      expect(html).toContain(`href="#${id}"`);
+    }
+    expect(html).not.toContain('id="sec-list"');
+    expect(html).not.toContain('href="#sec-list"');
+    expect(html).toContain('id="themeBtn"');
+    expect(html).toContain('id="printBtn"');
+    expect(html).toContain('id="jumpBar"');
+    expect(html).toContain('id="svcBar"');
+    expect(html).toContain('html lang="ko" class="dark"');
+    expect(html).toContain('Pretendard Variable');
+    expect(html).toContain('IBM Plex Mono');
+    expect(html).not.toContain('svc-rdot');
+    expect(html).not.toContain('border-left-width:4px');
+    expect(html).not.toContain('border-top-width:3px');
+
+    const data = extractDataJson(html);
+    expect(data.meta.issueBaseUrl).toBeUndefined();
+    expect(data.issues[0].key).toBeUndefined();
+    expect(data.issues[0].sum).toBeUndefined();
+    expect(data.issues[0].asg).toBe('김철수담당');
+  });
+
+  test('full preset includes all 7 sections, links, traces, status, assignee, and valid JS', () => {
+    const { html } = buildStandaloneHTMLReport(
+      result,
+      '2026-03',
+      '2026-03',
+      'dark',
+      undefined,
+      HTML_EXPORT_PRESETS.full
+    );
+    expect(() => new Function(extractInlineScript(html))).not.toThrow();
+
     for (const id of [
       'sec-monthly',
       'sec-services',
@@ -143,16 +185,6 @@ describe('HTML Export Options', () => {
       expect(html).toContain(`id="${id}"`);
       expect(html).toContain(`href="#${id}"`);
     }
-    expect(html).toContain('id="themeBtn"');
-    expect(html).toContain('id="printBtn"');
-    expect(html).toContain('id="jumpBar"');
-    expect(html).toContain('id="svcBar"');
-    expect(html).toContain('html lang="ko" class="dark"');
-    expect(html).toContain('Pretendard Variable');
-    expect(html).toContain('IBM Plex Mono');
-    expect(html).not.toContain('svc-rdot');
-    expect(html).not.toContain('border-left-width:4px');
-    expect(html).not.toContain('border-top-width:3px');
 
     const data = extractDataJson(html);
     expect(data.meta.issueBaseUrl).toBe(JIRA_ISSUE_BASE_URL);

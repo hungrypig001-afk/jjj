@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Moon, Sun } from 'lucide-react';
 import {
   AppStep,
@@ -16,6 +16,13 @@ import {
   createEmptyDatasets,
   createSixServiceSampleDatasets,
 } from './utils/sampleData';
+import {
+  getCurrentNavState,
+  pushNavPatch,
+  replaceNavPatch,
+  subscribeNavPop,
+} from './utils/navHistory';
+import { useUndoRedo } from './hooks/useUndoRedo';
 import { StepInputView } from './components/StepInputView';
 import { StepCriteriaView } from './components/StepCriteriaView';
 import { StepRoundsView } from './components/StepRoundsView';
@@ -54,9 +61,20 @@ export default function App() {
     return createEmptyDatasets();
   }, [saved.datasets]);
 
-  const [step, setStep] = useState<AppStep>(() =>
-    initialDatasets.some((d) => d.rawText.trim().length > 0) ? 'criteria' : 'input'
-  );
+  const [step, setStep] = useState<AppStep>(() => {
+    const canLeaveInput = initialDatasets.some((d) => d.rawText.trim().length > 0);
+    const savedNavStep = getCurrentNavState().step;
+    if (
+      canLeaveInput &&
+      (savedNavStep === 'input' ||
+        savedNavStep === 'criteria' ||
+        savedNavStep === 'rounds' ||
+        savedNavStep === 'results')
+    ) {
+      return savedNavStep;
+    }
+    return canLeaveInput ? 'criteria' : 'input';
+  });
   const [isDark, setIsDark] = useState<boolean>(() => saved.dark ?? true);
 
   const [datasets, setDatasets] = useState<DatasetConfig[]>(initialDatasets);
@@ -66,41 +84,58 @@ export default function App() {
   const [prefixNames, setPrefixNames] = useState<Record<string, string>>(
     () => saved.prefixNames || {}
   );
-  const [criteriaState, setCriteriaState] = useState<CriteriaState>(
+  const criteriaHistory = useUndoRedo<CriteriaState>(
     () => saved.criteriaState || createDefaultCriteriaState()
   );
-  const [roundConfig, setRoundConfig] = useState<RoundConfig>(
+  const roundHistory = useUndoRedo<RoundConfig>(
     () => saved.roundConfig || createDefaultRoundConfig()
   );
+  const overrideHistory = useUndoRedo<Record<string, IssueCategory>>(
+    () => saved.overrides || {}
+  );
+  const criteriaState = criteriaHistory.value;
+  const setCriteriaState = criteriaHistory.set;
+  const roundConfig = roundHistory.value;
+  const setRoundConfig = roundHistory.set;
+  const overrides = overrideHistory.value;
+  const setOverrides = overrideHistory.set;
   const [fromMonth, setFromMonth] = useState<string>(() => saved.fromMonth || '2026-01');
   const [toMonth, setToMonth] = useState<string>(() => saved.toMonth || '2026-06');
   const [dateBasis, setDateBasis] = useState<DateBasis>(() => saved.dateBasis || 'created');
-  const [overrides, setOverrides] = useState<Record<string, IssueCategory>>(
-    () => saved.overrides || {}
-  );
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
   }, [isDark]);
 
+  const latestStoragePayloadRef = useRef<SavedState | null>(null);
+  const storageDirtyRef = useRef(false);
+
+  latestStoragePayloadRef.current = {
+    datasets,
+    serviceGroupMode,
+    prefixNames,
+    criteriaState,
+    roundConfig,
+    fromMonth,
+    toMonth,
+    dateBasis,
+    overrides,
+    dark: isDark,
+  };
+  storageDirtyRef.current = true;
+
   useEffect(() => {
-    try {
-      const payload: SavedState = {
-        datasets,
-        serviceGroupMode,
-        prefixNames,
-        criteriaState,
-        roundConfig,
-        fromMonth,
-        toMonth,
-        dateBasis,
-        overrides,
-        dark: isDark,
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage quota overflow
-    }
+    const flush = () => {
+      if (!storageDirtyRef.current || !latestStoragePayloadRef.current) return;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(latestStoragePayloadRef.current));
+        storageDirtyRef.current = false;
+      } catch {
+        // Ignore storage quota overflow
+      }
+    };
+    const timer = window.setTimeout(flush, 400);
+    return () => window.clearTimeout(timer);
   }, [
     datasets,
     serviceGroupMode,
@@ -113,6 +148,25 @@ export default function App() {
     overrides,
     isDark,
   ]);
+
+  useEffect(() => {
+    const flushNow = () => {
+      if (!storageDirtyRef.current || !latestStoragePayloadRef.current) return;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(latestStoragePayloadRef.current));
+        storageDirtyRef.current = false;
+      } catch {
+        // Ignore storage quota overflow
+      }
+    };
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      flushNow();
+    };
+  }, []);
 
   const parsedDatasets = useMemo(
     () => datasets.map((cfg) => parseDatasetConfig(cfg)),
@@ -153,20 +207,21 @@ export default function App() {
     setPrefixNames(sample.prefixNames);
     setServiceGroupMode('key_prefix');
     // Do NOT silently lock universal criteria; leave comboFields blank so user picks freely!
-    setCriteriaState(createDefaultCriteriaState());
-    setRoundConfig(createDefaultRoundConfig());
+    criteriaHistory.reset(createDefaultCriteriaState());
+    roundHistory.reset(createDefaultRoundConfig());
     setFromMonth('2026-01');
     setToMonth('2026-06');
-    setOverrides({});
+    overrideHistory.reset({});
   };
 
   const handleClearAll = () => {
     setDatasets(createEmptyDatasets());
     setPrefixNames({});
-    setCriteriaState(createDefaultCriteriaState());
-    setRoundConfig(createDefaultRoundConfig());
-    setOverrides({});
+    criteriaHistory.reset(createDefaultCriteriaState());
+    roundHistory.reset(createDefaultRoundConfig());
+    overrideHistory.reset({});
     setStep('input');
+    pushNavPatch({ step: 'input' });
   };
 
   const handleSetOverride = (uid: string, category: IssueCategory | null) => {
@@ -202,11 +257,80 @@ export default function App() {
     return missingGlobal || missingOverride || analysis.totals.review > 0;
   })();
 
+  const hasDataRef = useRef(hasData);
+  hasDataRef.current = hasData;
+  const initialStepRef = useRef(step);
+
+  useEffect(() => {
+    const isEditable = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      return el.isContentEditable;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (isEditable(e.target)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const key = e.key.toLowerCase();
+      const isUndo = key === 'z' && !e.shiftKey;
+      const isRedo = key === 'y' || (key === 'z' && e.shiftKey);
+      if (!isUndo && !isRedo) return;
+
+      if (step === 'criteria') {
+        const can = isUndo ? criteriaHistory.canUndo : criteriaHistory.canRedo;
+        if (!can) return;
+        e.preventDefault();
+        if (isUndo) criteriaHistory.undo();
+        else criteriaHistory.redo();
+      } else if (step === 'rounds') {
+        const can = isUndo ? roundHistory.canUndo : roundHistory.canRedo;
+        if (!can) return;
+        e.preventDefault();
+        if (isUndo) roundHistory.undo();
+        else roundHistory.redo();
+      } else if (step === 'results') {
+        const can = isUndo ? overrideHistory.canUndo : overrideHistory.canRedo;
+        if (!can) return;
+        e.preventDefault();
+        if (isUndo) overrideHistory.undo();
+        else overrideHistory.redo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [step, criteriaHistory, roundHistory, overrideHistory]);
+
+  useEffect(() => {
+    replaceNavPatch({ step: initialStepRef.current });
+    return subscribeNavPop((nav) => {
+      const target = nav.step;
+      if (!target) return;
+      if (target !== 'input' && !hasDataRef.current) {
+        setStep('input');
+        return;
+      }
+      if (
+        target === 'input' ||
+        target === 'criteria' ||
+        target === 'rounds' ||
+        target === 'results'
+      ) {
+        setStep(target);
+      }
+    });
+  }, []);
+
+  const commitStep = (target: AppStep) => {
+    setStep(target);
+    pushNavPatch({ step: target });
+  };
+
   const navigateToStep = (target: AppStep) => {
     if (target === 'rounds' || target === 'results') {
       if (isCriteriaIncomplete) {
         setCriteriaValidationAttempt(true);
-        setStep('criteria');
+        commitStep('criteria');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -221,12 +345,12 @@ export default function App() {
           rangeId: invalid[0].rangeId,
           nonce: Date.now(),
         });
-        setStep('rounds');
+        commitStep('rounds');
         return;
       }
       setRoundsValidationAttempt(false);
     }
-    setStep(target);
+    commitStep(target);
   };
 
   const steps: Array<{ id: AppStep; num: string; label: string; done: boolean }> = [
@@ -257,7 +381,7 @@ export default function App() {
             onClick={() => navigateToStep('input')}
             className="font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
           >
-            JiraLens
+            WETA <span className="font-semibold text-[#335c85] dark:text-[#6d9bc4]">JIRA</span>
           </button>
 
           {/* 3-Step Horizontal Stepper */}
@@ -388,7 +512,7 @@ export default function App() {
             onChangeDatasets={setDatasets}
             onLoadSample={handleLoadSample}
             onClearAll={handleClearAll}
-            onNext={() => setStep('criteria')}
+            onNext={() => commitStep('criteria')}
           />
         )}
 
@@ -398,7 +522,13 @@ export default function App() {
             criteriaState={criteriaState}
             showValidationAttempt={criteriaValidationAttempt}
             onChangeCriteriaState={setCriteriaState}
-            onBackToInput={() => setStep('input')}
+            canUndo={criteriaHistory.canUndo}
+            canRedo={criteriaHistory.canRedo}
+            undoCount={criteriaHistory.undoCount}
+            redoCount={criteriaHistory.redoCount}
+            onUndo={criteriaHistory.undo}
+            onRedo={criteriaHistory.redo}
+            onBackToInput={() => commitStep('input')}
             onNext={() => navigateToStep('rounds')}
           />
         )}
@@ -417,6 +547,12 @@ export default function App() {
               setRoundsValidationAttempt(false);
               setRoundConfig(createDefaultRoundConfig());
             }}
+            canUndo={roundHistory.canUndo}
+            canRedo={roundHistory.canRedo}
+            undoCount={roundHistory.undoCount}
+            redoCount={roundHistory.redoCount}
+            onUndo={roundHistory.undo}
+            onRedo={roundHistory.redo}
             onBackToInput={() => navigateToStep('input')}
             onNext={() => navigateToStep('results')}
             externalFocusRequest={roundsFocusRequest}
@@ -432,9 +568,15 @@ export default function App() {
             isDark={isDark}
             onSetOverride={handleSetOverride}
             onClearOverrides={() => setOverrides({})}
-            onGoToCriteria={() => setStep('criteria')}
-            onGoToRounds={() => setStep('rounds')}
-            onGoToInput={() => setStep('input')}
+            canUndo={overrideHistory.canUndo}
+            canRedo={overrideHistory.canRedo}
+            undoCount={overrideHistory.undoCount}
+            redoCount={overrideHistory.redoCount}
+            onUndo={overrideHistory.undo}
+            onRedo={overrideHistory.redo}
+            onGoToCriteria={() => commitStep('criteria')}
+            onGoToRounds={() => commitStep('rounds')}
+            onGoToInput={() => commitStep('input')}
           />
         )}
       </main>

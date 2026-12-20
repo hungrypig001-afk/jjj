@@ -11,18 +11,33 @@ import {
   Scissors,
   SlidersHorizontal,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { AnalysisResult, ManualRoundRange, RoundConfig } from '../types/jira';
 import {
   formatShortDate,
   getDayOfWeekLabel,
 } from '../utils/qaRounds';
+import {
+  getCurrentNavState,
+  pushNavPatch,
+  replaceNavPatch,
+  subscribeNavPop,
+} from '../utils/navHistory';
+import { UndoRedoButtons } from './UndoRedoButtons';
 
 interface RoundEditorPanelProps {
   result: AnalysisResult;
   roundConfig: RoundConfig;
   onChangeRoundConfig: (next: RoundConfig) => void;
   onResetRounds: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoCount?: number;
+  redoCount?: number;
+  onUndo?: () => void;
+  onRedo?: () => void;
   focusRequest?: { service: string; rangeId?: string; nonce: number } | null;
 }
 
@@ -49,21 +64,58 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
   roundConfig,
   onChangeRoundConfig,
   onResetRounds,
+  canUndo = false,
+  canRedo = false,
+  undoCount = 0,
+  redoCount = 0,
+  onUndo,
+  onRedo,
   focusRequest,
 }) => {
-  const [selectedService, setSelectedService] = useState<string>(
-    () => result.services[0] || ''
-  );
+  const [selectedService, setSelectedService] = useState<string>(() => {
+    const saved = getCurrentNavState().roundsService;
+    if (saved && result.services.includes(saved)) return saved;
+    return result.services[0] || '';
+  });
   const [expandedRoundId, setExpandedRoundId] = useState<string | null>(null);
   // Two-click quick-range picker state on extracted date chips
   const [draftStart, setDraftStart] = useState<string | null>(null);
   const [pendingFocusRangeId, setPendingFocusRangeId] = useState<string | null>(null);
+  const [lastActionMsg, setLastActionMsg] = useState<string | null>(null);
   const nameInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const prevUndoCountRef = useRef(undoCount);
+
+  useEffect(() => {
+    if (undoCount < prevUndoCountRef.current) {
+      setLastActionMsg(null);
+    }
+    prevUndoCountRef.current = undoCount;
+  }, [undoCount]);
+
+  const servicesRef = useRef(result.services);
+  servicesRef.current = result.services;
+  const initialServiceRef = useRef(selectedService);
+
+  useEffect(() => {
+    if (initialServiceRef.current) {
+      replaceNavPatch({ roundsService: initialServiceRef.current });
+    }
+    return subscribeNavPop((nav) => {
+      if (nav.roundsService && servicesRef.current.includes(nav.roundsService)) {
+        setSelectedService(nav.roundsService);
+      }
+    });
+  }, []);
+
+  const selectServiceTab = (svc: string) => {
+    setSelectedService(svc);
+    pushNavPatch({ roundsService: svc });
+  };
 
   useEffect(() => {
     if (!focusRequest) return;
     if (result.services.includes(focusRequest.service)) {
-      setSelectedService(focusRequest.service);
+      selectServiceTab(focusRequest.service);
       setExpandedRoundId(null);
       setDraftStart(null);
       if (focusRequest.rangeId) {
@@ -236,6 +288,7 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
       manualSplits: nextSplits,
       manualMerges: nextMerges,
     });
+    setLastActionMsg(`${svc} · ${formatShortDate(date)}에서 새 차수로 나눴습니다.`);
   };
 
   const handleMergeAtDate = (svc: string, date: string) => {
@@ -248,6 +301,7 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
       manualSplits: nextSplits,
       manualMerges: nextMerges,
     });
+    setLastActionMsg(`${svc} · ${formatShortDate(date)} 차수를 이전 차수와 합쳤습니다.`);
   };
 
   const handleRenameRound = (roundId: string, name: string) => {
@@ -278,19 +332,64 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
               주말과 한국 공휴일을 제외하고 이슈가 연속으로 없는 기간이 기준 이상이면 새 QA 차수로 자동 구분합니다. 아래에서 서비스별로 <strong>공백 기준 변경</strong> 또는 <strong>직접 설정</strong>을 선택할 수 있습니다.
             </p>
           </div>
-          {hasManualChanges && (
-            <button
-              type="button"
-              onClick={() => {
-                setDraftStart(null);
-                onResetRounds();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap self-start lg:self-auto"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> 전체 자동 재계산
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto shrink-0">
+            {onUndo && onRedo && (
+              <UndoRedoButtons
+                canUndo={canUndo}
+                canRedo={canRedo}
+                undoCount={undoCount}
+                redoCount={redoCount}
+                onUndo={() => {
+                  onUndo();
+                  setLastActionMsg(null);
+                }}
+                onRedo={() => {
+                  onRedo();
+                  setLastActionMsg(null);
+                }}
+              />
+            )}
+            {hasManualChanges && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftStart(null);
+                  onResetRounds();
+                  setLastActionMsg('전체 차수를 자동 감지 기준으로 재계산했습니다.');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> 전체 자동 재계산
+              </button>
+            )}
+          </div>
         </div>
+
+        {lastActionMsg && canUndo && onUndo && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-3.5 py-2 text-xs text-slate-700 dark:text-slate-200">
+            <span>{lastActionMsg}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onUndo();
+                  setLastActionMsg(null);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                <Undo2 className="h-3 w-3" /> 되돌리기 (Ctrl+Z)
+              </button>
+              <button
+                type="button"
+                onClick={() => setLastActionMsg(null)}
+                aria-label="알림 닫기"
+                className="rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-slate-100 dark:border-slate-800 pt-4 text-xs">
           <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
@@ -326,19 +425,19 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
                 disabled={!roundConfig.enabled || roundConfig.defaultGapDays <= 1}
                 onClick={() => setGlobalGap(roundConfig.defaultGapDays - 1)}
                 className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white disabled:opacity-30"
-                aria-label="영업일 감소"
+                aria-label="WD 감소"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[60px] text-center font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                {roundConfig.defaultGapDays}영업일
+              <span className="min-w-[64px] text-center font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                WD {roundConfig.defaultGapDays}일
               </span>
               <button
                 type="button"
                 disabled={!roundConfig.enabled || roundConfig.defaultGapDays >= 10}
                 onClick={() => setGlobalGap(roundConfig.defaultGapDays + 1)}
                 className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white disabled:opacity-30"
-                aria-label="영업일 증가"
+                aria-label="WD 증가"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -359,7 +458,7 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
               key={svc}
               type="button"
               onClick={() => {
-                setSelectedService(svc);
+                selectServiceTab(svc);
                 setExpandedRoundId(null);
                 setDraftStart(null);
               }}
@@ -426,8 +525,8 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
                   {isManualMode
                     ? '추출된 날짜를 참고해 시작일~종료일로 차수를 직접 조합하고 있습니다.'
                     : bundle.isCustomGap
-                      ? `이 서비스 전용 공백 기준 ${bundle.gapThresholdUsed}영업일 적용 중`
-                      : `공통 기준 ${bundle.gapThresholdUsed}영업일 적용 중`}
+                      ? `이 서비스 전용 공백 기준 WD ${bundle.gapThresholdUsed}일 적용 중`
+                      : `공통 기준 WD ${bundle.gapThresholdUsed}일 적용 중`}
                 </p>
               </div>
             </div>
@@ -462,8 +561,8 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
                         >
                           <Minus className="h-3 w-3" />
                         </button>
-                        <span className="min-w-[54px] text-center font-mono font-semibold tabular-nums text-blue-800 dark:text-blue-200">
-                          {bundle.gapThresholdUsed}영업일
+                        <span className="min-w-[58px] text-center font-mono font-semibold tabular-nums text-blue-800 dark:text-blue-200">
+                          WD {bundle.gapThresholdUsed}일
                         </span>
                         <button
                           type="button"
@@ -769,7 +868,7 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
                           ) : (
                             <div className="flex items-center gap-3 text-slate-500 dark:text-slate-400">
                               <span>
-                                {calDays}일 (영업일 {matchedMetric?.businessDays || 0}일)
+                                {calDays}일 (WD {matchedMetric?.businessDays || 0}일)
                               </span>
                               <span
                                 className={
@@ -794,6 +893,9 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
                               updateManualRanges(
                                 activeService,
                                 activeManualRanges.filter((x) => x.id !== rng.id)
+                              );
+                              setLastActionMsg(
+                                `${activeService} · '${rng.name || '미입력 구간'}' 구간을 삭제했습니다.`
                               );
                             }}
                             className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 transition-colors"
@@ -865,7 +967,7 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
                         <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap">
                           <span>{r.periodLabel}</span>
                           <span className="text-slate-300 dark:text-slate-700">·</span>
-                          <span>영업일 {r.businessDays}일</span>
+                          <span>WD {r.businessDays}일</span>
                         </div>
                       </div>
 
@@ -909,7 +1011,7 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
                     </div>
 
                     <div className="sm:hidden px-12 pb-2 -mt-2 text-[11px] font-mono text-slate-500 tabular-nums">
-                      {r.periodLabel} · 영업일 {r.businessDays}일
+                      {r.periodLabel} · WD {r.businessDays}일
                     </div>
 
                     {isExpanded && (
@@ -937,7 +1039,7 @@ export const RoundEditorPanel: React.FC<RoundEditorPanelProps> = ({
                                   </span>
                                   {!isFirstInService && (
                                     <span className="font-sans text-[11px] text-slate-500">
-                                      이전 대비 공백 영업일 {pt.gapFromPrevBusinessDays}일
+                                      이전 대비 공백 WD {pt.gapFromPrevBusinessDays}일
                                       {pt.holidaysSkipped > 0 && (
                                         <span className="ml-1 text-blue-600 dark:text-blue-400 font-medium">
                                           (주말·공휴일 {pt.holidaysSkipped}일 제외됨)

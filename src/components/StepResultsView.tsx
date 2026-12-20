@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -18,6 +18,7 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Copy,
   Download,
@@ -64,6 +65,13 @@ import {
   getReporterValue,
   isHighPriorityLabel,
 } from '../utils/hqStats';
+import {
+  getCurrentNavState,
+  pushNavPatch,
+  replaceNavPatch,
+  subscribeNavPop,
+} from '../utils/navHistory';
+import { UndoRedoButtons } from './UndoRedoButtons';
 
 interface StepResultsViewProps {
   result: AnalysisResult;
@@ -72,6 +80,12 @@ interface StepResultsViewProps {
   isDark: boolean;
   onSetOverride: (uid: string, category: IssueCategory | null) => void;
   onClearOverrides: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoCount?: number;
+  redoCount?: number;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onGoToCriteria: () => void;
   onGoToRounds: () => void;
   onGoToInput: () => void;
@@ -83,9 +97,10 @@ type SortKey = 'day' | 'month' | 'roundName' | 'service' | 'key' | 'category';
 type SummaryView = 'overview' | 'breakdown' | 'rounds' | 'monthly';
 type BreakdownTabId = DimensionKey | 'reasons';
 
-const VALID_RATE_ALL_TIP = '전체 대비 = 진성 ÷ 전체 (오픈이슈·확인 필요 포함)';
-const VALID_RATE_DECIDED_TIP = '확정 건 기준 = 진성 ÷ (진성+가성). 오픈이슈와 확인 필요는 확정 건에서 제외.';
-const FALSE_RATE_ALL_TIP = '전체 대비 = 가성 ÷ 전체 (오픈이슈·확인 필요 포함)';
+const VALID_RATE_ALL_TIP = '전체 진성률 = 진성 ÷ 전체 (오픈이슈·확인 필요 포함)';
+const VALID_RATE_DECIDED_TIP = '확정 건 진성률 = 진성 ÷ (진성 + 가성). 오픈이슈·확인 필요 제외.';
+const FALSE_RATE_ALL_TIP = '전체 가성률 = 가성 ÷ 전체 (오픈이슈·확인 필요 포함)';
+const KO_COLLATOR = new Intl.Collator('ko');
 
 const VERDICT_SELECT_OPTIONS: IssueCategory[] = [
   'valid',
@@ -118,32 +133,205 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
   isDark,
   onSetOverride,
   onClearOverrides,
+  canUndo = false,
+  canRedo = false,
+  undoCount = 0,
+  redoCount = 0,
+  onUndo,
+  onRedo,
   onGoToCriteria,
   onGoToRounds,
   onGoToInput,
 }) => {
-  const [tab, setTab] = useState<ResultsTab>('summary');
-  const [summaryView, setSummaryView] = useState<SummaryView>('overview');
-  const [selectedService, setSelectedService] = useState<string>('__all__');
-  const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>('validRate');
-  const [barDetailMode, setBarDetailMode] = useState<'simple' | 'detail'>('simple');
-  const [rateMetric, setRateMetric] = useState<'validRate' | 'decidedValidRate'>('validRate');
-  const [breakdownTab, setBreakdownTab] = useState<BreakdownTabId>('assignee');
-  const [breakdownScope, setBreakdownScope] = useState<'all' | 'byService'>('all');
-  const [breakdownSort, setBreakdownSort] = useState<DimensionSort>('total');
-  const [roundGroupBy, setRoundGroupBy] = useState<'service' | 'month' | 'flat'>('service');
+  const initialNav = useMemo(() => getCurrentNavState(), []);
+  const [tab, setTab] = useState<ResultsTab>(() =>
+    initialNav.resultsTab === 'summary' ||
+    initialNav.resultsTab === 'list' ||
+    initialNav.resultsTab === 'export'
+      ? initialNav.resultsTab
+      : 'summary'
+  );
+  const [summaryView, setSummaryView] = useState<SummaryView>(() =>
+    initialNav.summaryView === 'overview' ||
+    initialNav.summaryView === 'breakdown' ||
+    initialNav.summaryView === 'rounds' ||
+    initialNav.summaryView === 'monthly'
+      ? initialNav.summaryView
+      : 'overview'
+  );
+  const [selectedService, setSelectedService] = useState<string>(() =>
+    initialNav.resultsService &&
+    (initialNav.resultsService === '__all__' ||
+      result.services.includes(initialNav.resultsService))
+      ? initialNav.resultsService
+      : '__all__'
+  );
+  const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>(() =>
+    initialNav.heatmapMode === 'validRate' ||
+    initialNav.heatmapMode === 'valid' ||
+    initialNav.heatmapMode === 'falseTotal' ||
+    initialNav.heatmapMode === 'total'
+      ? initialNav.heatmapMode
+      : 'validRate'
+  );
+  const [barDetailMode, setBarDetailMode] = useState<'simple' | 'detail'>(() =>
+    initialNav.barDetailMode === 'detail' ? 'detail' : 'simple'
+  );
+  const [rateMetric, setRateMetric] = useState<'validRate' | 'decidedValidRate'>(() =>
+    initialNav.rateMetric === 'decidedValidRate' ? 'decidedValidRate' : 'validRate'
+  );
+  const [breakdownTab, setBreakdownTab] = useState<BreakdownTabId>(
+    () => (initialNav.breakdownTab as BreakdownTabId) || 'assignee'
+  );
+  const [breakdownScope, setBreakdownScope] = useState<'all' | 'byService'>(() =>
+    initialNav.breakdownScope === 'byService' ? 'byService' : 'all'
+  );
+  const [breakdownSort, setBreakdownSort] = useState<DimensionSort>(
+    () => (initialNav.breakdownSort as DimensionSort) || 'total'
+  );
+  const [roundGroupBy, setRoundGroupBy] = useState<'service' | 'month' | 'flat'>(() =>
+    initialNav.roundGroupBy === 'month' || initialNav.roundGroupBy === 'flat'
+      ? initialNav.roundGroupBy
+      : 'service'
+  );
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   // List tab state
-  const [listCat, setListCat] = useState<ListFilterCat>('all');
-  const [listService, setListService] = useState<string>('');
-  const [listMonth, setListMonth] = useState<string>('');
-  const [listRoundId, setListRoundId] = useState<string>('');
+  const [listCat, setListCat] = useState<ListFilterCat>(
+    () => (initialNav.listCat as ListFilterCat) || 'all'
+  );
+  const [listService, setListService] = useState<string>(
+    () => initialNav.listService || ''
+  );
+  const [listMonth, setListMonth] = useState<string>(
+    () => initialNav.listMonth || ''
+  );
+  const [listRoundId, setListRoundId] = useState<string>(
+    () => initialNav.listRoundId || ''
+  );
   const [listQuery, setListQuery] = useState<string>('');
+  const deferredListQuery = useDeferredValue(listQuery);
   const [onlyHighPriority, setOnlyHighPriority] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('day');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [listPage, setListPage] = useState<number>(1);
+  const [listPageSize, setListPageSize] = useState<number>(100);
+  const listTableScrollRef = useRef<HTMLDivElement | null>(null);
   const [activeIssueUid, setActiveIssueUid] = useState<string | null>(null);
+
+  const initialNavSnapshotRef = useRef({
+    resultsTab: tab,
+    summaryView,
+    resultsService: selectedService,
+    heatmapMode,
+    barDetailMode,
+    rateMetric,
+    breakdownTab,
+    breakdownScope,
+    breakdownSort,
+    roundGroupBy,
+    listCat,
+    listService,
+    listMonth,
+    listRoundId,
+  });
+
+  useEffect(() => {
+    replaceNavPatch(initialNavSnapshotRef.current);
+    return subscribeNavPop((nav) => {
+      if (
+        nav.resultsTab === 'summary' ||
+        nav.resultsTab === 'list' ||
+        nav.resultsTab === 'export'
+      ) {
+        setTab(nav.resultsTab);
+      }
+      if (
+        nav.summaryView === 'overview' ||
+        nav.summaryView === 'breakdown' ||
+        nav.summaryView === 'rounds' ||
+        nav.summaryView === 'monthly'
+      ) {
+        setSummaryView(nav.summaryView);
+      }
+      if (nav.resultsService !== undefined) setSelectedService(nav.resultsService);
+      if (
+        nav.heatmapMode === 'validRate' ||
+        nav.heatmapMode === 'valid' ||
+        nav.heatmapMode === 'falseTotal' ||
+        nav.heatmapMode === 'total'
+      ) {
+        setHeatmapMode(nav.heatmapMode);
+      }
+      if (nav.barDetailMode === 'simple' || nav.barDetailMode === 'detail') {
+        setBarDetailMode(nav.barDetailMode);
+      }
+      if (nav.rateMetric === 'validRate' || nav.rateMetric === 'decidedValidRate') {
+        setRateMetric(nav.rateMetric);
+      }
+      if (nav.breakdownTab) setBreakdownTab(nav.breakdownTab as BreakdownTabId);
+      if (nav.breakdownScope === 'all' || nav.breakdownScope === 'byService') {
+        setBreakdownScope(nav.breakdownScope);
+      }
+      if (nav.breakdownSort) setBreakdownSort(nav.breakdownSort as DimensionSort);
+      if (
+        nav.roundGroupBy === 'service' ||
+        nav.roundGroupBy === 'month' ||
+        nav.roundGroupBy === 'flat'
+      ) {
+        setRoundGroupBy(nav.roundGroupBy);
+      }
+      if (nav.listCat !== undefined) setListCat(nav.listCat as ListFilterCat);
+      if (nav.listService !== undefined) setListService(nav.listService);
+      if (nav.listMonth !== undefined) setListMonth(nav.listMonth);
+      if (nav.listRoundId !== undefined) setListRoundId(nav.listRoundId);
+    });
+  }, []);
+
+  const changeTab = (next: ResultsTab) => {
+    setTab(next);
+    pushNavPatch({ resultsTab: next });
+  };
+  const changeSummaryView = (next: SummaryView) => {
+    setSummaryView(next);
+    pushNavPatch({ summaryView: next });
+  };
+  const changeSelectedService = (next: string) => {
+    setSelectedService(next);
+    pushNavPatch({ resultsService: next });
+  };
+  const changeHeatmapMode = (next: HeatmapMode) => {
+    setHeatmapMode(next);
+    pushNavPatch({ heatmapMode: next });
+  };
+  const changeBarDetailMode = (next: 'simple' | 'detail') => {
+    setBarDetailMode(next);
+    pushNavPatch({ barDetailMode: next });
+  };
+  const changeRateMetric = (next: 'validRate' | 'decidedValidRate') => {
+    setRateMetric(next);
+    pushNavPatch({ rateMetric: next });
+  };
+  const changeBreakdownTab = (next: BreakdownTabId) => {
+    setBreakdownTab(next);
+    pushNavPatch({ breakdownTab: next });
+  };
+  const changeBreakdownScope = (next: 'all' | 'byService') => {
+    setBreakdownScope(next);
+    pushNavPatch({ breakdownScope: next });
+  };
+  const changeBreakdownSort = (next: DimensionSort) => {
+    setBreakdownSort(next);
+    pushNavPatch({ breakdownSort: next });
+  };
+  const changeRoundGroupBy = (next: 'service' | 'month' | 'flat') => {
+    setRoundGroupBy(next);
+    pushNavPatch({ roundGroupBy: next });
+  };
+  const changeListCat = (next: ListFilterCat) => {
+    setListCat(next);
+    pushNavPatch({ listCat: next });
+  };
   const [showCriteriaGuide, setShowCriteriaGuide] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
   const [exportScope, setExportScope] = useState<string>('__all__');
@@ -196,16 +384,25 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     };
 
     const bucket = new Map<IssueCategory, Map<string, number>>();
-    if (result.globalWaterfall) {
-      collectGroups(result.globalWaterfall.step1.groups, bucket);
-      collectGroups(result.globalWaterfall.step2.groups, bucket);
-    } else {
-      collectGroups(result.globalComboGroups, bucket);
+    const hasNonOverriddenService = result.serviceDiagnoses.some((d) => !d.isUsingOverride);
+    if (hasNonOverriddenService) {
+      if (result.globalWaterfall) {
+        collectGroups(
+          result.globalWaterfall.step1.groups.filter((g) => g.verdict !== 'pending'),
+          bucket
+        );
+        collectGroups(result.globalWaterfall.step2.groups, bucket);
+      } else {
+        collectGroups(result.globalComboGroups, bucket);
+      }
     }
     Object.values(result.perServiceViews).forEach((v) => {
       if (!v.isOverride) return;
       if (v.waterfall) {
-        collectGroups(v.waterfall.step1.groups, bucket);
+        collectGroups(
+          v.waterfall.step1.groups.filter((g) => g.verdict !== 'pending'),
+          bucket
+        );
         collectGroups(v.waterfall.step2.groups, bucket);
       } else {
         collectGroups(v.comboGroups, bucket);
@@ -233,8 +430,10 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
       if (
         combined.includes("won't do") ||
         combined.includes('wont do') ||
+        combined.includes('wontdo') ||
         combined.includes("won't fix") ||
         combined.includes('wont fix') ||
+        combined.includes('wontfix') ||
         combined.includes('보류')
       ) {
         wontDoCount++;
@@ -270,13 +469,25 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     query?: string;
     highPriority?: boolean;
   }) => {
-    setListService(opts.service ?? '');
-    setListMonth(opts.month ?? '');
-    setListRoundId(opts.roundId ?? '');
-    setListCat(opts.cat ?? 'all');
+    const nextService = opts.service ?? '';
+    const nextMonth = opts.month ?? '';
+    const nextRoundId = opts.roundId ?? '';
+    const nextCat: ListFilterCat = opts.cat ?? 'all';
+    setListService(nextService);
+    setListMonth(nextMonth);
+    setListRoundId(nextRoundId);
+    setListCat(nextCat);
     setListQuery(opts.query ?? '');
     setOnlyHighPriority(Boolean(opts.highPriority));
+    setListPage(1);
     setTab('list');
+    pushNavPatch({
+      resultsTab: 'list',
+      listService: nextService,
+      listMonth: nextMonth,
+      listRoundId: nextRoundId,
+      listCat: nextCat,
+    });
   };
 
   const scoped = useMemo(() => {
@@ -668,11 +879,11 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
           <div className="flex items-baseline justify-between gap-3">
             <span className="font-bold text-slate-900 dark:text-slate-100">{String(label ?? '')}</span>
             <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
-              전체 대비 {validRate}%
+              전체 진성률 {validRate}%
             </span>
           </div>
           <div className="text-right font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-            확정 건 기준 {decidedValidRate}%
+            확정 건 진성률 {decidedValidRate}%
           </div>
         </div>
         <div className="space-y-1">
@@ -744,8 +955,35 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     [result.roundMetrics, listService]
   );
 
+  const searchHaystackByUid = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const i of result.issues) {
+      map.set(
+        i.uid,
+        [
+          i.key,
+          i.summary,
+          i.service,
+          i.roundName,
+          i.status,
+          i.resolution,
+          i.labels,
+          i.decisionTrace,
+          i.assignee,
+          i.priority,
+          i.issueType,
+          i.component,
+          getReporterValue(i),
+        ]
+          .join(' ')
+          .toLowerCase()
+      );
+    }
+    return map;
+  }, [result.issues]);
+
   const filteredIssues = useMemo(() => {
-    const q = listQuery.trim().toLowerCase();
+    const q = deferredListQuery.trim().toLowerCase();
     const list = result.issues.filter((i) => {
       if (listService && i.service !== listService) return false;
       if (listMonth && i.month !== listMonth) return false;
@@ -762,43 +1000,59 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
       }
       if (onlyHighPriority && !isHighPriorityLabel(i.priority)) return false;
       if (q) {
-        const hay = [
-          i.key,
-          i.summary,
-          i.service,
-          i.roundName,
-          i.status,
-          i.resolution,
-          i.labels,
-          i.decisionTrace,
-          i.assignee,
-          i.priority,
-          i.issueType,
-          i.component,
-          getReporterValue(i),
-        ]
-          .join(' ')
-          .toLowerCase();
+        const hay = searchHaystackByUid.get(i.uid) ?? '';
         if (!hay.includes(q)) return false;
       }
       return true;
     });
     list.sort((a, b) => {
-      const cmp = String(a[sortKey] || '').localeCompare(String(b[sortKey] || ''), 'ko');
+      const cmp = KO_COLLATOR.compare(String(a[sortKey] || ''), String(b[sortKey] || ''));
       return sortDir === 'asc' ? cmp : -cmp;
     });
     return list;
   }, [
     result.issues,
+    searchHaystackByUid,
     listService,
     listMonth,
     listRoundId,
     listCat,
-    listQuery,
+    deferredListQuery,
     onlyHighPriority,
     sortKey,
     sortDir,
   ]);
+
+  useEffect(() => {
+    setListPage(1);
+  }, [
+    listService,
+    listMonth,
+    listRoundId,
+    listCat,
+    deferredListQuery,
+    onlyHighPriority,
+    sortKey,
+    sortDir,
+    listPageSize,
+  ]);
+
+  const totalListPages = Math.max(1, Math.ceil(filteredIssues.length / listPageSize));
+  const safeListPage = Math.min(listPage, totalListPages);
+  const pageStartIdx = (safeListPage - 1) * listPageSize;
+  const pageEndIdx = Math.min(filteredIssues.length, pageStartIdx + listPageSize);
+  const pagedIssues = useMemo(
+    () => filteredIssues.slice(pageStartIdx, pageEndIdx),
+    [filteredIssues, pageStartIdx, pageEndIdx]
+  );
+
+  const goToListPage = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalListPages, nextPage));
+    setListPage(clamped);
+    if (listTableScrollRef.current) {
+      listTableScrollRef.current.scrollTop = 0;
+    }
+  };
 
   const activeIssue: AnalyzedIssue | undefined = useMemo(
     () => result.issues.find((i) => i.uid === activeIssueUid),
@@ -811,6 +1065,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
       setSortKey(k);
       setSortDir('asc');
     }
+    setListPage(1);
   };
 
   const handleCopyMd = async () => {
@@ -947,7 +1202,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 shrink-0">
       <button
         type="button"
-        onClick={() => setRateMetric('validRate')}
+        onClick={() => changeRateMetric('validRate')}
         title={VALID_RATE_ALL_TIP}
         className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
           rateMetric === 'validRate'
@@ -955,11 +1210,11 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
             : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
         }`}
       >
-        전체 대비
+        전체 기준
       </button>
       <button
         type="button"
-        onClick={() => setRateMetric('decidedValidRate')}
+        onClick={() => changeRateMetric('decidedValidRate')}
         title={VALID_RATE_DECIDED_TIP}
         className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
           rateMetric === 'decidedValidRate'
@@ -967,7 +1222,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
             : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
         }`}
       >
-        확정 건
+        확정 건 기준
       </button>
     </div>
   );
@@ -976,7 +1231,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 shrink-0">
       <button
         type="button"
-        onClick={() => setBarDetailMode('simple')}
+        onClick={() => changeBarDetailMode('simple')}
         className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
           barDetailMode === 'simple'
             ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -987,7 +1242,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
       </button>
       <button
         type="button"
-        onClick={() => setBarDetailMode('detail')}
+        onClick={() => changeBarDetailMode('detail')}
         className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
           barDetailMode === 'detail'
             ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -1039,7 +1294,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTab(t.id)}
+                onClick={() => changeTab(t.id)}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   tab === t.id
                     ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -1138,11 +1393,11 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     {scoped.valid.toLocaleString()}
                   </span>
                   <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    전체 대비 {scoped.validRate}%
+                    전체의 {scoped.validRate}%
                   </span>
                 </div>
                 <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-                  확정 건 기준 {scoped.decidedValidRate}%
+                  확정 건 진성률 {scoped.decidedValidRate}%
                   {ops.hasPriorityData
                     ? ` · 높음 이상 ${ops.highValid}건${ops.highOpen > 0 ? ` (남은 ${ops.highOpen}건)` : ''}`
                     : ''}
@@ -1166,7 +1421,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     {scoped.falseTotal.toLocaleString()}
                   </span>
                   <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    전체 대비 {scoped.falseRate}%
+                    전체의 {scoped.falseRate}%
                   </span>
                 </div>
                 {ops.actionPoint && (
@@ -1227,7 +1482,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     </span>
                     {ops.totalBusinessDays > 0 && (
                       <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                        총 {ops.totalBusinessDays}영업일
+                        총 WD {ops.totalBusinessDays}일
                       </span>
                     )}
                   </div>
@@ -1328,7 +1583,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setSelectedService('__all__')}
+                onClick={() => changeSelectedService('__all__')}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   selectedService === '__all__'
                     ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold'
@@ -1341,7 +1596,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 <button
                   key={svc}
                   type="button"
-                  onClick={() => setSelectedService(svc)}
+                  onClick={() => changeSelectedService(svc)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                     selectedService === svc
                       ? 'bg-blue-600 text-white font-semibold'
@@ -1365,7 +1620,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 <button
                   key={v.id}
                   type="button"
-                  onClick={() => setSummaryView(v.id)}
+                  onClick={() => changeSummaryView(v.id)}
                   className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     summaryView === v.id
                       ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -1496,9 +1751,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                             state as { activePayload?: Array<{ payload: { service: string } }> }
                           )?.activePayload?.[0]?.payload;
                           if (payload?.service) {
-                            setSelectedService((prev) =>
-                              prev === payload.service ? '__all__' : payload.service
-                            );
+                            const nextSvc =
+                              selectedService === payload.service ? '__all__' : payload.service;
+                            changeSelectedService(nextSvc);
                           }
                         }}
                       >
@@ -1630,10 +1885,10 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                 진성 <strong className="font-semibold text-[#246956] dark:text-[#7ac0a9]">{svcValid}</strong>
                               </span>
                               <span title={VALID_RATE_ALL_TIP}>
-                                전체 대비 <strong className={`font-semibold ${getRateTextClass(svcRate)}`}>{svcRate}%</strong>
+                                전체 진성률 <strong className={`font-semibold ${getRateTextClass(svcRate)}`}>{svcRate}%</strong>
                               </span>
                               <span title={VALID_RATE_DECIDED_TIP}>
-                                확정 건 기준 <strong className={`font-semibold ${getRateTextClass(svcDecidedRate)}`}>{svcDecidedRate}%</strong>
+                                확정 건 진성률 <strong className={`font-semibold ${getRateTextClass(svcDecidedRate)}`}>{svcDecidedRate}%</strong>
                               </span>
                             </div>
                           </div>
@@ -1641,11 +1896,18 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                           <div className="p-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
                             {bundle.rounds.map((r) => {
                               const pct = (n: number) => (r.total > 0 ? (n / r.total) * 100 : 0);
+                              const openOrReview = r.pending + r.review;
+                              const cardTip = [
+                                `${svc} · ${r.name} (${r.periodLabel})`,
+                                `전체 ${r.total}건 = 진성 ${r.valid} · 가성 ${r.falseTotal} · 확인 필요 ${r.review} · 오픈이슈 ${r.pending}`,
+                                `전체 진성률 ${r.validRate}% (진성 ÷ 전체)`,
+                                `확정 건 진성률 ${r.decidedValidRate}% (진성 ÷ (진성+가성)${openOrReview > 0 ? `, 미확정 ${openOrReview}건 제외` : ''})`,
+                              ].join('\n');
                               return (
                                 <button
                                   key={r.roundId}
                                   type="button"
-                                  title={`${VALID_RATE_ALL_TIP}\n${VALID_RATE_DECIDED_TIP}`}
+                                  title={cardTip}
                                   onClick={() => jumpToList({ service: svc, roundId: r.roundId })}
                                   className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/35 px-2.5 py-2 text-left transition-colors hover:border-slate-400 dark:hover:border-slate-600 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 cursor-pointer"
                                 >
@@ -1668,9 +1930,13 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                     {r.review > 0 && <div style={{ width: `${pct(r.review)}%` }} className="bg-[#b86b3a] dark:bg-[#c9885c]" />}
                                     {r.pending > 0 && <div style={{ width: `${pct(r.pending)}%` }} className="bg-slate-400/70 dark:bg-slate-500" />}
                                   </div>
-                                  <div className="mt-1.5 flex items-center justify-between text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400">
-                                    <span>진성 {r.valid}/{r.total}</span>
-                                    <span>확정 {r.decidedValidRate}%</span>
+                                  <div className="mt-1.5 flex items-center justify-between gap-1 text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400">
+                                    <span className="truncate">
+                                      진성 {r.valid} · 가성 {r.falseTotal}
+                                    </span>
+                                    <span className="shrink-0 font-medium text-slate-600 dark:text-slate-300">
+                                      총 {r.total}건
+                                    </span>
                                   </div>
                                 </button>
                               );
@@ -1694,7 +1960,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     <button
                       key={t.id}
                       type="button"
-                      onClick={() => setBreakdownTab(t.id)}
+                      onClick={() => changeBreakdownTab(t.id)}
                       className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                         effectiveBreakdownTab === t.id
                           ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -1712,7 +1978,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
                         <button
                           type="button"
-                          onClick={() => setBreakdownScope('all')}
+                          onClick={() => changeBreakdownScope('all')}
                           className={`rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                             breakdownScope === 'all'
                               ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -1723,7 +1989,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setBreakdownScope('byService')}
+                          onClick={() => changeBreakdownScope('byService')}
                           className={`rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                             breakdownScope === 'byService'
                               ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -1747,7 +2013,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                             key={opt.id}
                             type="button"
                             title={opt.id === 'validRate' ? VALID_RATE_ALL_TIP : undefined}
-                            onClick={() => setBreakdownSort(opt.id)}
+                            onClick={() => changeBreakdownSort(opt.id)}
                             className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
                               breakdownSort === opt.id
                                 ? 'bg-blue-600 text-white'
@@ -1907,73 +2173,88 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                   {activeDimensionStats.byService.map((group) => {
                     const maxTotal = Math.max(1, ...group.rows.map((x) => x.total));
                     const isPriority = effectiveBreakdownTab === 'priority';
+                    const undecided = Math.max(0, group.total - group.valid - group.falseTotal);
+                    const groupTip = [
+                      `${group.service} · 총 ${group.total}건 (진성 ${group.valid} · 가성 ${group.falseTotal}${undecided > 0 ? ` · 미확정 ${undecided}` : ''})`,
+                      `전체 진성률 ${group.validRate}% (진성 ÷ 전체)`,
+                      `확정 건 진성률 ${group.decidedValidRate}% (진성 ÷ (진성+가성)${undecided > 0 ? `, 미확정 ${undecided}건 제외` : ''})`,
+                    ].join('\n');
                     return (
                       <div key={group.service} className="bg-white dark:bg-slate-900 p-4 space-y-2.5">
-                        <div className="flex items-baseline justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
-                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                            {group.service}
-                          </span>
-                          <span
-                            className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 cursor-help"
-                            title={`${VALID_RATE_ALL_TIP}\n${VALID_RATE_DECIDED_TIP}`}
-                          >
-                            {group.total}건 · 전체 대비{' '}
-                            <strong className={getRateTextClass(group.validRate)}>
-                              {group.validRate}%
-                            </strong>{' '}
-                            · 확정{' '}
-                            <strong className={getRateTextClass(group.decidedValidRate)}>
-                              {group.decidedValidRate}%
-                            </strong>
-                          </span>
+                        <div className="pb-2 border-b border-slate-100 dark:border-slate-800 space-y-0.5 cursor-help" title={groupTip}>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                              {group.service}
+                            </span>
+                            <span className="font-mono text-[11.5px] tabular-nums text-slate-600 dark:text-slate-300 shrink-0">
+                              총 <strong className="font-semibold text-slate-900 dark:text-slate-100">{group.total}건</strong>
+                              <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
+                              진성률 <strong className={getRateTextClass(group.validRate)}>{group.validRate}%</strong>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400">
+                            <span>
+                              진성 {group.valid} · 가성 {group.falseTotal}
+                              {undecided > 0 ? ` · 미확정 ${undecided}` : ''}
+                            </span>
+                            {undecided > 0 && (
+                              <span>
+                                확정 건 기준 진성률 <strong className={getRateTextClass(group.decidedValidRate)}>{group.decidedValidRate}%</strong>
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="space-y-1">
-                          {group.rows.slice(0, 6).map((row) => (
-                            <button
-                              key={row.label}
-                              type="button"
-                              disabled={row.isUnassigned}
-                              onClick={() =>
-                                jumpToList({
-                                  service: group.service,
-                                  query: row.isUnassigned ? '' : row.label,
-                                })
-                              }
-                              className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left transition-colors ${
-                                row.isUnassigned
-                                  ? 'opacity-65 cursor-default'
-                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer'
-                              }`}
-                            >
-                              {!isPriority && (
-                                <span
-                                  className={`w-5 shrink-0 font-mono text-[11px] font-bold tabular-nums ${
-                                    row.rank === 1 ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'
-                                  }`}
-                                >
-                                  {row.rank > 0 ? row.rank : '—'}
-                                </span>
-                              )}
-                              <span className="w-20 shrink-0 text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                                {row.label}
-                              </span>
-                              <div className="flex-1">{renderDimensionRowBar(row, maxTotal)}</div>
-                              <span
-                                className="w-28 shrink-0 text-right font-mono text-[11px] tabular-nums"
-                                title={`${VALID_RATE_ALL_TIP}\n${VALID_RATE_DECIDED_TIP}`}
+                          {group.rows.slice(0, 6).map((row) => {
+                            const rowUndecided = row.review + row.pending;
+                            const rowTip = [
+                              `${row.label} · 총 ${row.total}건 (진성 ${row.valid} · 가성 ${row.falseTotal}${rowUndecided > 0 ? ` · 미확정 ${rowUndecided}` : ''})`,
+                              `전체 진성률 ${row.validRate}% (진성 ÷ 전체)`,
+                              `확정 건 진성률 ${row.decidedValidRate}% (진성 ÷ (진성+가성)${rowUndecided > 0 ? `, 미확정 ${rowUndecided}건 제외` : ''})`,
+                            ].join('\n');
+                            return (
+                              <button
+                                key={row.label}
+                                type="button"
+                                disabled={row.isUnassigned}
+                                title={rowTip}
+                                onClick={() =>
+                                  jumpToList({
+                                    service: group.service,
+                                    query: row.isUnassigned ? '' : row.label,
+                                  })
+                                }
+                                className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left transition-colors ${
+                                  row.isUnassigned
+                                    ? 'opacity-65 cursor-default'
+                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer'
+                                }`}
                               >
-                                <span className="text-slate-500 dark:text-slate-400">
-                                  {row.valid}/{row.total}
-                                </span>{' '}
-                                <span className={`font-bold ${getRateTextClass(row.validRate)}`}>
-                                  {row.validRate}%
-                                </span>{' '}
-                                <span className="text-[10px] text-slate-400">
-                                  ({row.decidedValidRate}%)
+                                {!isPriority && (
+                                  <span
+                                    className={`w-5 shrink-0 font-mono text-[11px] font-bold tabular-nums ${
+                                      row.rank === 1 ? 'text-[#335c85] dark:text-[#6d9bc4]' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {row.rank > 0 ? row.rank : '—'}
+                                  </span>
+                                )}
+                                <span className="w-20 shrink-0 text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                                  {row.label}
                                 </span>
-                              </span>
-                            </button>
-                          ))}
+                                <div className="flex-1">{renderDimensionRowBar(row, maxTotal)}</div>
+                                <span className="w-28 shrink-0 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    진성 {row.valid}/{row.total}
+                                  </span>
+                                  <span className="mx-1 text-slate-300 dark:text-slate-600">·</span>
+                                  <span className={`font-semibold ${getRateTextClass(row.validRate)}`}>
+                                    {row.validRate}%
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     );
@@ -2007,7 +2288,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setRoundGroupBy(opt.id)}
+                        onClick={() => changeRoundGroupBy(opt.id)}
                         className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                           roundGroupBy === opt.id
                             ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -2059,7 +2340,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       </th>
                       {roundGroupBy === 'flat' && <th className="px-3 py-2.5 text-left font-semibold">차수</th>}
                       <th className="px-3 py-2.5 text-left font-semibold">기간</th>
-                      <th className="px-3 py-2.5 text-right font-semibold">영업일</th>
+                      <th className="px-3 py-2.5 text-right font-semibold cursor-help" title="주말·공휴일 제외 영업일(Working Days)">WD</th>
                       <th className="px-3 py-2.5 text-right font-semibold">전체</th>
                       <th className="px-3 py-2.5 text-right font-semibold text-[#246956] dark:text-[#7ac0a9]">진성 이슈</th>
                       <th className="px-3 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">중복</th>
@@ -2083,7 +2364,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                             <td className="px-4 py-2 font-semibold text-slate-900 dark:text-slate-100">{r.service}</td>
                             <td className="px-3 py-2 text-blue-700 dark:text-blue-300 font-medium">{r.name}</td>
                             <td className="px-3 py-2 font-mono text-slate-500 dark:text-slate-400">{r.periodLabel}</td>
-                            <td className="px-3 py-2 text-right font-mono text-slate-500 dark:text-slate-400">{r.businessDays}일</td>
+                            <td className="px-3 py-2 text-right font-mono text-slate-500 dark:text-slate-400">WD {r.businessDays}일</td>
                             <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900 dark:text-slate-100">{r.total}</td>
                             <td className={`px-3 py-2 text-right font-mono font-bold ${numTone(r.valid, 'text-[#246956] dark:text-[#7ac0a9]')}`}>{r.valid}</td>
                             <td className={`px-3 py-2 text-right font-mono ${numTone(r.duplicate, 'text-[#875c28] dark:text-[#d4b078]')}`}>{r.duplicate}</td>
@@ -2125,7 +2406,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                   </div>
                                 </td>
                                 <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">{g.periodSpan || '-'}</td>
-                                <td className="px-3 py-2.5 text-right font-mono text-slate-600 dark:text-slate-300">{g.businessDays}일</td>
+                                <td className="px-3 py-2.5 text-right font-mono text-slate-600 dark:text-slate-300">WD {g.businessDays}일</td>
                                 <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 dark:text-slate-100">{g.total}</td>
                                 <td className={`px-3 py-2.5 text-right font-mono font-bold ${numTone(g.valid, 'text-[#246956] dark:text-[#7ac0a9]')}`}>{g.valid}</td>
                                 <td className={`px-3 py-2.5 text-right font-mono ${numTone(g.duplicate, 'text-[#875c28] dark:text-[#d4b078]')}`}>{g.duplicate}</td>
@@ -2162,7 +2443,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                       </div>
                                     </td>
                                     <td className="px-3 py-2 font-mono text-slate-500 dark:text-slate-400">{r.periodLabel}</td>
-                                    <td className="px-3 py-2 text-right font-mono text-slate-500 dark:text-slate-400">{r.businessDays}일</td>
+                                    <td className="px-3 py-2 text-right font-mono text-slate-500 dark:text-slate-400">WD {r.businessDays}일</td>
                                     <td className="px-3 py-2 text-right font-mono font-semibold text-slate-800 dark:text-slate-200">{r.total}</td>
                                     <td className={`px-3 py-2 text-right font-mono font-semibold ${numTone(r.valid, 'text-[#246956] dark:text-[#7ac0a9]')}`}>{r.valid}</td>
                                     <td className={`px-3 py-2 text-right font-mono ${numTone(r.duplicate, 'text-[#875c28] dark:text-[#d4b078]')}`}>{r.duplicate}</td>
@@ -2322,7 +2603,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                         key={o.id}
                         type="button"
                         title={o.id === 'validRate' ? VALID_RATE_ALL_TIP : undefined}
-                        onClick={() => setHeatmapMode(o.id)}
+                        onClick={() => changeHeatmapMode(o.id)}
                         className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                           heatmapMode === o.id
                             ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -2433,7 +2714,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setListCat(c.id)}
+                  onClick={() => changeListCat(c.id)}
                   className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 tabular-nums transition-colors ${
                     listCat === c.id
                       ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -2500,6 +2781,17 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                   높음 이상만
                 </label>
               )}
+              {onUndo && onRedo && (
+                <UndoRedoButtons
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  undoCount={undoCount}
+                  redoCount={redoCount}
+                  onUndo={onUndo}
+                  onRedo={onRedo}
+                  compact
+                />
+              )}
               {result.totals.overriddenCount > 0 && (
                 <button
                   type="button"
@@ -2514,7 +2806,50 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
             <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span className="tabular-nums font-medium">{filteredIssues.length.toLocaleString()}건</span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="tabular-nums font-medium text-slate-700 dark:text-slate-200">
+                  {filteredIssues.length === 0
+                    ? '0건'
+                    : filteredIssues.length > listPageSize
+                      ? `${(pageStartIdx + 1).toLocaleString()}~${pageEndIdx.toLocaleString()} / 전체 ${filteredIssues.length.toLocaleString()}건`
+                      : `${filteredIssues.length.toLocaleString()}건`}
+                </span>
+                <select
+                  aria-label="페이지당 표시 건수"
+                  value={listPageSize}
+                  onChange={(e) => setListPageSize(Number(e.target.value))}
+                  className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                >
+                  <option value={50}>50건씩</option>
+                  <option value={100}>100건씩</option>
+                  <option value={200}>200건씩</option>
+                </select>
+                {totalListPages > 1 && (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safeListPage <= 1}
+                      onClick={() => goToListPage(safeListPage - 1)}
+                      aria-label="이전 페이지"
+                      className="inline-flex items-center justify-center rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="px-1.5 font-mono text-[11px] tabular-nums text-slate-700 dark:text-slate-300">
+                      {safeListPage} / {totalListPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeListPage >= totalListPages}
+                      onClick={() => goToListPage(safeListPage + 1)}
+                      aria-label="다음 페이지"
+                      className="inline-flex items-center justify-center rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="flex items-center gap-3">
                 <span>행 클릭 시 원본 전체 보기</span>
                 <button
@@ -2529,14 +2864,14 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     downloadFilteredIssuesXLSX(filteredIssues, labelParts.join('_'));
                   }}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                  title="현재 검색·필터 조건에 맞는 이슈만 Excel(.xlsx)로 저장"
+                  title="현재 검색·필터 조건에 맞는 이슈 전체를 Excel(.xlsx)로 저장"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
                   목록 Excel
                 </button>
               </div>
             </div>
-            <div className="overflow-x-auto max-h-[580px]">
+            <div ref={listTableScrollRef} className="overflow-x-auto max-h-[580px]">
               <table className="w-full text-xs whitespace-nowrap">
                 <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
                   <tr>
@@ -2578,7 +2913,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredIssues.map((it) => {
+                    pagedIssues.map((it) => {
                       return (
                         <tr
                           key={it.uid}
@@ -2660,6 +2995,50 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 </tbody>
               </table>
             </div>
+            {totalListPages > 1 && (
+              <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span className="tabular-nums">
+                  {(pageStartIdx + 1).toLocaleString()}~{pageEndIdx.toLocaleString()} / 전체 {filteredIssues.length.toLocaleString()}건
+                </span>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safeListPage <= 1}
+                    onClick={() => goToListPage(1)}
+                    className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    처음
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safeListPage <= 1}
+                    onClick={() => goToListPage(safeListPage - 1)}
+                    className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    이전
+                  </button>
+                  <span className="px-1.5 font-mono text-[11px] tabular-nums text-slate-700 dark:text-slate-300">
+                    {safeListPage} / {totalListPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeListPage >= totalListPages}
+                    onClick={() => goToListPage(safeListPage + 1)}
+                    className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    다음
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safeListPage >= totalListPages}
+                    onClick={() => goToListPage(totalListPages)}
+                    className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    끝
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -3327,213 +3706,351 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="criteria-guide-title"
-            className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+            className="flex max-h-[88vh] w-full max-w-3xl flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
+            {/* Header */}
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
-              <div>
+              <div className="min-w-0">
                 <h2
                   id="criteria-guide-title"
                   className="text-base font-bold text-slate-900 dark:text-slate-100"
                 >
-                  현재 판정 조건
+                  현재 데이터 판정 조건
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  적용 기준:{' '}
-                  <span className="font-medium text-slate-700 dark:text-slate-200">
-                    {criteriaGuide.criteriaLabels.join(' / ') || '미설정'}
-                  </span>
-                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>적용 기준</span>
+                  {criteriaGuide.criteriaLabels.length > 0 ? (
+                    criteriaGuide.criteriaLabels.map((lbl) => (
+                      <span
+                        key={lbl}
+                        className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-2 py-0.5 font-medium text-slate-700 dark:text-slate-200"
+                      >
+                        {lbl}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-slate-400">미설정</span>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
                 aria-label="판정 조건 닫기"
                 onClick={() => setShowCriteriaGuide(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 text-xs leading-relaxed">
-              {/* 1. Valid */}
-              <div className="rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-emerald-800 dark:text-emerald-300">
-                    1. 진성 이슈로 포함되는 값 · 조합
+              {/* Summary Strip */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/35 px-4 py-3 space-y-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 tabular-nums">
+                  <div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">전체</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {result.totals.total}건
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">진성 이슈</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-[#246956] dark:text-[#7ac0a9]">
+                      {result.totals.valid}건
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">가성 합계</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-[#923848] dark:text-[#d88d99]">
+                      {result.totals.falseTotal}건
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">확인 필요</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-[#8c4f27] dark:text-[#d69f78]">
+                      {result.totals.review}건
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">오픈이슈</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-600 dark:text-slate-300">
+                      {result.totals.pending}건
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-200/80 dark:border-slate-700/70 pt-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  <span>
+                    진성률(전체 대비) <strong className="font-mono text-slate-800 dark:text-slate-200">{result.totals.validRate}%</strong> = 진성 ÷ 전체
                   </span>
-                  <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                    {result.totals.valid}건 (전체 대비 {result.totals.validRate}% · 확정 건 기준 {result.totals.decidedValidRate}%)
+                  <span>
+                    진성률(확정 건 기준) <strong className="font-mono text-slate-800 dark:text-slate-200">{result.totals.decidedValidRate}%</strong> = 진성 ÷ (진성+가성)
                   </span>
                 </div>
-                <p className="text-slate-600 dark:text-slate-300">
-                  종료(<span className="font-mono">Closed / Done / Resolved</span>) 상태에서 수정
-                  완료(<span className="font-mono">Fixed / Done / 수정완료 / 해결됨</span>)되었거나,{' '}
-                  <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                    Deferred(추후 수정)
-                  </span>
-                  로 분류된 유효 결함입니다.
-                </p>
-                {criteriaGuide.validCombos.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {criteriaGuide.validCombos.map((c) => (
-                      <span
-                        key={c.label}
-                        className="inline-flex items-center gap-1 rounded border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px] text-slate-700 dark:text-slate-200"
-                      >
-                        <span className="font-mono">{c.label}</span>
-                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                          {c.count}
-                        </span>
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
+
+              {/* 1. Valid */}
+              <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 bg-[#2f856d]/[0.06] dark:bg-[#4fa88d]/[0.08] px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-[2px] bg-[#2f856d] dark:bg-[#4fa88d]" aria-hidden="true" />
+                    <h3 className="font-bold text-[#246956] dark:text-[#7ac0a9]">
+                      진성 이슈 (유효 결함)
+                    </h3>
+                  </div>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[#246956] dark:text-[#7ac0a9]">
+                    {result.totals.valid}건 · 전체의 {result.totals.validRate}%
+                  </span>
+                </div>
+                <div className="px-4 py-3 space-y-2.5">
+                  <p className="text-slate-600 dark:text-slate-400">
+                    종료 상태에서 수정 완료로 확인된 건과 <strong className="text-slate-800 dark:text-slate-200">Deferred(추후 수정)</strong> 건입니다.
+                    상태 단독 선택만으로는 진성으로 자동 확정하지 않습니다.
+                  </p>
+                  {criteriaGuide.validCombos.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {criteriaGuide.validCombos.map((c) => (
+                        <span
+                          key={c.label}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
+                        >
+                          <span className="font-mono">{c.label}</span>
+                          <span className="font-mono font-semibold tabular-nums text-[#246956] dark:text-[#7ac0a9]">
+                            {c.count}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-400">해당하는 조합이 없습니다.</p>
+                  )}
+                </div>
+              </section>
 
               {/* 2. False */}
-              <div className="rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50/40 dark:bg-rose-950/20 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-rose-800 dark:text-rose-300">
-                    2. 가성 이슈로 포함되는 값 · 조합
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-400">
-                    {result.totals.falseTotal}건 (전체 대비 {result.totals.falseRate}%)
+              <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 bg-[#b84a5e]/[0.06] dark:bg-[#c96e7d]/[0.08] px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-[2px] bg-[#b84a5e] dark:bg-[#c96e7d]" aria-hidden="true" />
+                    <h3 className="font-bold text-[#923848] dark:text-[#d88d99]">
+                      가성 이슈 (비유효 · 제외 대상)
+                    </h3>
+                  </div>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[#923848] dark:text-[#d88d99]">
+                    {result.totals.falseTotal}건 · 전체의 {result.totals.falseRate}%
                   </span>
                 </div>
-                <div className="space-y-2 text-slate-600 dark:text-slate-300">
-                  <div>
-                    <span className="font-semibold text-amber-700 dark:text-amber-300">
-                      · 중복 ({result.totals.duplicate}건)
-                    </span>
-                    : <span className="font-mono">Duplicate, 중복, 기등록</span>
-                    {criteriaGuide.duplicateCombos.length > 0 && (
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        {criteriaGuide.duplicateCombos.map((c) => (
-                          <span
-                            key={c.label}
-                            className="inline-flex items-center gap-1 rounded border border-amber-200 dark:border-amber-800/70 bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px]"
-                          >
-                            <span className="font-mono">{c.label}</span>
-                            <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                              {c.count}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  <div className="px-4 py-2.5 text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50/40 dark:bg-slate-800/20">
+                    <strong className="text-slate-700 dark:text-slate-300">중복 → 이슈아님 → 재현불가</strong> 순서로 판정합니다.
+                    미종료 상태에 가성 값이 있으면 가성으로 확정하지 않고 <strong className="text-[#8c4f27] dark:text-[#d69f78]">확인 필요</strong>로 분리합니다.
                   </div>
-                  <div>
-                    <span className="font-semibold text-rose-700 dark:text-rose-300">
-                      · 이슈아님 ({result.totals.not_bug}건)
-                    </span>
-                    : <span className="font-mono">Not a Bug, Invalid, Normal, 정상동작, 설계사양, 단순문의, 오탐</span>
-                    {criteriaGuide.notBugCombos.length > 0 && (
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        {criteriaGuide.notBugCombos.map((c) => (
-                          <span
-                            key={c.label}
-                            className="inline-flex items-center gap-1 rounded border border-rose-200 dark:border-rose-800/70 bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px]"
-                          >
-                            <span className="font-mono">{c.label}</span>
-                            <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                              {c.count}
-                            </span>
+
+                  {[
+                    {
+                      label: '중복',
+                      desc: '이미 등록된 동일 이슈',
+                      count: result.totals.duplicate,
+                      combos: criteriaGuide.duplicateCombos,
+                      textCls: 'text-[#875c28] dark:text-[#d4b078]',
+                    },
+                    {
+                      label: '이슈아님',
+                      desc: '정상 동작 · 설계 사양 · 문의 · 오탐',
+                      count: result.totals.not_bug,
+                      combos: criteriaGuide.notBugCombos,
+                      textCls: 'text-[#923848] dark:text-[#d88d99]',
+                    },
+                    {
+                      label: '재현불가',
+                      desc: '재현 실패 · 미수정 · 수정불가 · 취소/폐기 · 정보부족',
+                      count: result.totals.unreproducible,
+                      combos: criteriaGuide.unrepCombos,
+                      textCls: 'text-[#554c7c] dark:text-[#aca3cb]',
+                    },
+                  ].map((row) => (
+                    <div key={row.label} className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-2 px-4 py-3">
+                      <div>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className={`font-semibold ${row.textCls}`}>{row.label}</span>
+                          <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                            {row.count}건
                           </span>
-                        ))}
+                        </div>
+                        <div className="mt-0.5 text-[10.5px] leading-snug text-slate-400 dark:text-slate-500">
+                          {row.desc}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                  <div>
-                    <span className="font-semibold text-violet-700 dark:text-violet-300">
-                      · 재현불가 ({result.totals.unreproducible}건)
-                    </span>
-                    : <span className="font-mono">Cannot Reproduce, Incomplete, Obsolete, Declined, 재현불가, 정보부족, 취소, 폐기</span>
-                    {criteriaGuide.unrepCombos.length > 0 && (
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        {criteriaGuide.unrepCombos.map((c) => (
-                          <span
-                            key={c.label}
-                            className="inline-flex items-center gap-1 rounded border border-violet-200 dark:border-violet-800/70 bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px]"
-                          >
-                            <span className="font-mono">{c.label}</span>
-                            <span className="text-violet-600 dark:text-violet-400 font-semibold">
-                              {c.count}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {row.combos.length > 0 ? (
+                          row.combos.map((c) => (
+                            <span
+                              key={c.label}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
+                            >
+                              <span className="font-mono">{c.label}</span>
+                              <span className={`font-mono font-semibold tabular-nums ${row.textCls}`}>
+                                {c.count}
+                              </span>
                             </span>
-                          </span>
-                        ))}
+                          ))
+                        ) : (
+                          <span className="text-[11px] text-slate-400">해당 조합 없음</span>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              </section>
 
               {/* 3. Review & Open */}
-              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-1.5 text-slate-600 dark:text-slate-300">
-                <div className="font-bold text-slate-800 dark:text-slate-200">
-                  3. 확인 필요 · 오픈이슈 기준
-                </div>
-                <div>
-                  <span className="font-semibold text-orange-600 dark:text-orange-400">
-                    · 확인 필요 ({result.totals.review}건)
-                  </span>
-                  : <span className="font-mono">Won&apos;t Do / Won&apos;t Fix</span>, 해결책 없이{' '}
-                  <span className="font-mono">Closed</span>만 된 건, 미종료 상태인데 해결책이 입력된 건
-                </div>
-                <div>
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    · 오픈이슈 ({result.totals.pending}건)
-                  </span>
-                  : <span className="font-mono">Open / In Progress / To Do</span> 등 아직 해결책 없이 진행 중인 건
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 bg-[#b86b3a]/[0.06] dark:bg-[#c9885c]/[0.08] px-3.5 py-2">
+                    <h3 className="font-bold text-[#8c4f27] dark:text-[#d69f78]">확인 필요</h3>
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[#8c4f27] dark:text-[#d69f78]">
+                      {result.totals.review}건
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-3 space-y-2">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Won&apos;t Do/보류, 목록에 없는 값, 종료 단독, 해결책 빈값 종결, 미종료+해결책/가성 입력 등 수동 확정이 필요한 건입니다.
+                    </p>
+                    {criteriaGuide.reviewCombos.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {criteriaGuide.reviewCombos.map((c) => (
+                          <span
+                            key={c.label}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            <span className="font-mono">{c.label}</span>
+                            <span className="font-mono font-semibold tabular-nums text-[#8c4f27] dark:text-[#d69f78]">
+                              {c.count}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">남은 확인 필요 조합 없음</p>
+                    )}
+                  </div>
+                </section>
+
+                <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-800/60 px-3.5 py-2">
+                    <h3 className="font-bold text-slate-700 dark:text-slate-200">오픈이슈</h3>
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                      {result.totals.pending}건
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-3 space-y-2">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      미종료 상태이면서 해결책이 비어 있거나 <span className="font-mono">Unresolved</span>로 간주되는 진행 중 건입니다.
+                    </p>
+                    {criteriaGuide.pendingCombos.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {criteriaGuide.pendingCombos.map((c) => (
+                          <span
+                            key={c.label}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            <span className="font-mono">{c.label}</span>
+                            <span className="font-mono font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                              {c.count}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">해당 조합 없음</p>
+                    )}
+                  </div>
+                </section>
               </div>
 
-              {/* 4. Discussion Points */}
-              <div className="rounded-lg border border-orange-200 dark:border-orange-800/60 bg-orange-50/60 dark:bg-orange-950/20 p-3.5 space-y-2">
-                <div className="font-bold text-orange-800 dark:text-orange-300">
-                  논의 필요
+              {/* 4. Team Discussion Points */}
+              <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/25 overflow-hidden">
+                <div className="border-b border-slate-200/80 dark:border-slate-800 px-4 py-2 font-bold text-slate-800 dark:text-slate-200">
+                  팀 논의 체크포인트
                 </div>
-                <ul className="space-y-1.5 text-slate-700 dark:text-slate-300 list-disc pl-4">
-                  <li>
-                    <span className="font-semibold">Won&apos;t Do / Won&apos;t Fix 처리 기준</span>
-                    {criteriaGuide.wontDoCount > 0 && (
-                      <span className="ml-1 font-mono text-[11px] text-orange-700 dark:text-orange-300">
-                        (현재 {criteriaGuide.wontDoCount}건)
+                <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:gap-px bg-slate-200/70 dark:bg-slate-800">
+                  <div className="bg-white dark:bg-slate-900 px-4 py-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800 dark:text-slate-100">Won&apos;t Do · 보류 기준</span>
+                      <span className="font-mono text-[10.5px] font-semibold tabular-nums text-[#8c4f27] dark:text-[#d69f78]">
+                        {criteriaGuide.wontDoCount}건
                       </span>
-                    )}
-                    : 정상 동작은 가성 이슈로 자동 분류되지만, Won&apos;t Do는 실제 버그를 우선순위상 안 고친 건(진성)인지 수정 불필요로 닫은 건(가성)인지 팀 기준 정리가 필요합니다.
-                  </li>
-                  <li>
-                    <span className="font-semibold">Deferred(추후 수정)의 진성 포함 여부</span>
-                    {criteriaGuide.deferredCount > 0 && (
-                      <span className="ml-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
-                        (현재 {criteriaGuide.deferredCount}건)
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      실제 버그(진성)인지 수정 불필요(가성)인지 팀 기준을 확정해 주세요.
+                    </p>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 px-4 py-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800 dark:text-slate-100">Deferred(추후 수정) 포함 여부</span>
+                      <span className="font-mono text-[10.5px] font-semibold tabular-nums text-[#246956] dark:text-[#7ac0a9]">
+                        {criteriaGuide.deferredCount}건
                       </span>
-                    )}
-                    : 현재는 유효 결함으로 보고 진성에 포함했습니다. 당장 수정되지 않은 건을 이번 차수 진성률에 넣을지 확인이 필요합니다.
-                  </li>
-                  <li>
-                    <span className="font-semibold">재현불가의 가성 인정 범위</span>
-                    {result.totals.unreproducible > 0 && (
-                      <span className="ml-1 font-mono text-[11px] text-violet-700 dark:text-violet-300">
-                        (현재 {result.totals.unreproducible}건)
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      현재는 미종료여도 진성으로 집계합니다. 이번 차수 분자에 넣을지 확인하세요.
+                    </p>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 px-4 py-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800 dark:text-slate-100">재현불가 · 미수정 범위</span>
+                      <span className="font-mono text-[10.5px] font-semibold tabular-nums text-[#554c7c] dark:text-[#aca3cb]">
+                        {result.totals.unreproducible}건
                       </span>
-                    )}
-                    : 현재는 수정 불가·정보 부족으로 가성에 포함됩니다. 간헐 버그·특정 단말 장애 등 실제 이슈 가능성을 예외로 둘지 확인이 필요합니다.
-                  </li>
-                  <li>
-                    <span className="font-semibold">해결책 누락 종결 및 오픈이슈 분모 기준</span>
-                    {criteriaGuide.closedEmptyResCount > 0 && (
-                      <span className="ml-1 font-mono text-[11px] text-orange-700 dark:text-orange-300">
-                        (해결책 빈값 {criteriaGuide.closedEmptyResCount}건)
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      간헐 버그나 우선순위 미수정 건을 가성(재현불가)에서 예외 처리할지 정하세요.
+                    </p>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 px-4 py-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800 dark:text-slate-100">해결책 빈값 종결</span>
+                      <span className="font-mono text-[10.5px] font-semibold tabular-nums text-[#8c4f27] dark:text-[#d69f78]">
+                        {criteriaGuide.closedEmptyResCount}건
                       </span>
-                    )}
-                    : 해결책 없이 Closed된 건의 처리 원칙을 정하세요. 리포트에는 <strong>진성률(전체 대비)</strong> = 진성 ÷ 전체와 <strong>진성률(확정 건 기준)</strong> = 진성 ÷ (진성+가성, 오픈이슈 {result.totals.pending}건·확인 필요 {result.totals.review}건 제외)를 함께 표시합니다.
-                  </li>
-                </ul>
-              </div>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Unresolved/빈값으로 닫힌 건의 처리 원칙과 보고서 기준 진성률을 맞추세요.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* 5. Collapsible Full Token & Matching Reference */}
+              <details className="group rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/25 overflow-hidden">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-[11.5px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 transition-colors">
+                  <span>자동 인식 키워드 · 매칭 우선순위 상세 보기</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400 transition-transform group-open:rotate-180" />
+                </summary>
+                <dl className="divide-y divide-slate-200/70 dark:divide-slate-800 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 text-[11px]">
+                  {[
+                    { k: '판정 우선순위', v: '직접 지정(2단계 조합·개별 수정) → 자동 제안 (미인식 값 점검 → 가성 → 추후수정 → 상태/해결책 불일치 → 보류 → 진성/오픈)' },
+                    { k: '종료 상태', v: 'Closed, Done, Resolved, Verified, Completed, 종료, 종료됨, 완료, 해결됨, 배포완료, 검증완료 (미완료·미해결·not done·undone·incomplete·not resolved 제외)' },
+                    { k: '수정 완료', v: 'Fixed, Done, Resolved, Completed, Deferred, 추후수정, 수정완료, 조치완료, 해결됨, 배포완료, 반영완료, 패치완료, 결함수정, 수정 (미수정·수정안함·수정불가·수정중·미완료·미해결·not fixed·unfixed·unresolved 제외)' },
+                    { k: '중복', v: 'Duplicate, dup, 중복, 중복등록, 기등록, 동일이슈 (중복아님·비중복·not duplicate·non-duplicate 제외)' },
+                    { k: '이슈아님', v: 'Not a Bug, Invalid, Working as Designed, By Design, As Designed, 오탐, 이슈아님, 정상동작, 정상 케이스, 정상, 설계사양, 기획사양, 사양, 스펙, 단순문의, 문의, 질의, 반려 (비정상·정상아님·정상화 제외)' },
+                    { k: '재현불가', v: "Cannot Reproduce, Can't Reproduce, Unreproducible, Incomplete, Obsolete, Declined, 재현불가, 재현안됨, 미재현, 미수정, 수정안함, 수정불가, 취소, 폐기, 정보부족" },
+                    { k: '오픈 상태', v: 'Open, To Do, Backlog, In Progress, In Review, Reopened, Waiting, New, 진행중, 확인중, 검토중, 접수, 신규, 대기, 재오픈' },
+                    { k: '빈값 취급', v: '빈칸, Unresolved, None, null, nil, n/a, na, -, --, —, 없음, 미정, 미해결' },
+                    { k: '경계 매칭 단어', v: 'dup, new, done, 정상, 사양, 문의, 질의, 취소, 반려, 보류, 접수, 신규, 대기, 완료, 수정 (단독 값·구분자 단위로만 매칭)' },
+                  ].map((item) => (
+                    <div key={item.k} className="grid grid-cols-1 sm:grid-cols-[110px_1fr] gap-1 px-4 py-2">
+                      <dt className="font-semibold text-slate-600 dark:text-slate-400">{item.k}</dt>
+                      <dd className="font-mono text-[10.5px] leading-relaxed text-slate-700 dark:text-slate-300">
+                        {item.v}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
             </div>
 
+            {/* Footer */}
             <div className="flex items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 px-5 py-3">
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 2단계 기준 또는 이슈 목록 드롭다운에서 판정을 바로 변경할 수 있습니다.
@@ -3552,7 +4069,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowCriteriaGuide(false)}
-                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                  className="rounded-lg bg-[#335c85] hover:bg-[#294c6f] px-3 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
                 >
                   닫기
                 </button>

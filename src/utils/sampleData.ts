@@ -239,6 +239,294 @@ function buildSampleDataset(
   };
 }
 
+interface ServiceExtraSpec {
+  prefix: string;
+  startNum: number;
+  component: string;
+  assignees: string[];
+  extraCount: number;
+  windows: Array<{ sprint: string; created: string; resolved: string }>;
+  summaries: string[];
+}
+
+const SAMPLE_SERVICE_SPECS_PART1: ServiceExtraSpec[] = [
+  {
+    prefix: 'PAY',
+    startNum: 1001,
+    component: 'pay',
+    assignees: ['김민수', '이서연', '박지훈', '최유진', '정우성'],
+    extraCount: 130,
+    windows: [
+      { sprint: 'S1', created: '2026-01-06', resolved: '2026-01-07' },
+      { sprint: 'S2', created: '2026-01-20', resolved: '2026-01-21' },
+      { sprint: 'S3', created: '2026-02-03', resolved: '2026-02-04' },
+      { sprint: 'S4', created: '2026-02-20', resolved: '2026-02-23' },
+      { sprint: 'S5', created: '2026-03-06', resolved: '2026-03-09' },
+      { sprint: 'S6', created: '2026-03-16', resolved: '2026-03-17' },
+      { sprint: 'S7', created: '2026-04-06', resolved: '2026-04-07' },
+      { sprint: 'S8', created: '2026-04-20', resolved: '2026-04-21' },
+      { sprint: 'S9', created: '2026-05-06', resolved: '2026-05-07' },
+      { sprint: 'S10', created: '2026-06-02', resolved: '2026-06-03' },
+      { sprint: 'S10', created: '2026-06-11', resolved: '2026-06-12' },
+      { sprint: 'S11', created: '2026-06-22', resolved: '2026-06-23' },
+    ],
+    summaries: [
+      '간편결제 승인 응답 코드 매핑 오류',
+      '정산 내역 합계 소수점 절사 불일치',
+      '부분취소 할인금액 재계산 누락',
+      '법인카드 한도 검증 예외 처리 누락',
+      '결제 콜백 재시도 중복 방지 오작동',
+      '현금영수증 발급 요청 타임아웃',
+      '가상계좌 입금 확인 상태 지연',
+      '해외카드 환율 기준일 적용 오차',
+      '정기결제 갱신 실패 알림 미발송',
+      '세금계산서 역발행 필드 누락',
+    ],
+  },
+  {
+    prefix: 'AUTH',
+    startNum: 1001,
+    component: 'auth',
+    assignees: ['한지민', '강동원', '윤아영'],
+    extraCount: 265,
+    windows: [
+      { sprint: 'S1', created: '2026-01-07', resolved: '2026-01-08' },
+      { sprint: 'S2', created: '2026-01-20', resolved: '2026-01-21' },
+      { sprint: 'S3', created: '2026-02-12', resolved: '2026-02-13' },
+      { sprint: 'S5', created: '2026-03-04', resolved: '2026-03-05' },
+      { sprint: 'S6', created: '2026-03-27', resolved: '2026-03-30' },
+      { sprint: 'S7', created: '2026-04-13', resolved: '2026-04-14' },
+      { sprint: 'S8', created: '2026-05-07', resolved: '2026-05-08' },
+      { sprint: 'S9', created: '2026-05-20', resolved: '2026-05-21' },
+      { sprint: 'S10', created: '2026-06-11', resolved: '2026-06-12' },
+    ],
+    summaries: [
+      'SSO 로그인 리다이렉트 파라미터 유실',
+      '2FA 인증번호 재전송 제한 오류',
+      '리프레시 토큰 갱신 경쟁 상태',
+      '휴면 해제 후 권한 캐시 미갱신',
+      '소셜 계정 연동 해제 API 오류',
+      '비밀번호 만료 안내 주기 불일치',
+      '본인인증 콜백 서명 검증 실패',
+      '다중 기기 세션 만료 동기화 누락',
+    ],
+  },
+  {
+    prefix: 'SRCH',
+    startNum: 1001,
+    component: 'search',
+    assignees: ['오세훈', '서현진'],
+    extraCount: 240,
+    windows: [
+      { sprint: 'S1', created: '2026-01-15', resolved: '2026-01-16' },
+      { sprint: 'S3', created: '2026-02-05', resolved: '2026-02-06' },
+      { sprint: 'S5', created: '2026-03-12', resolved: '2026-03-13' },
+      { sprint: 'S7', created: '2026-04-03', resolved: '2026-04-06' },
+      { sprint: 'S8', created: '2026-04-29', resolved: '2026-04-30' },
+      { sprint: 'S9', created: '2026-05-18', resolved: '2026-05-19' },
+      { sprint: 'S10', created: '2026-06-12', resolved: '2026-06-15' },
+    ],
+    summaries: [
+      '초성 검색 결과 정렬 순서 불일치',
+      '브랜드 다중 필터 해제 미반영',
+      '자동완성 특수문자 이스케이프 오류',
+      '증분 색인 지연으로 신규 상품 누락',
+      '가격 범위 필터 경계값 제외 현상',
+      '동의어 사전 반영 시 캐시 미무효화',
+      '연관 검색어 중복 노출 오류',
+      '품절 상품 제외 옵션 오작동',
+    ],
+  },
+];
+
+const SAMPLE_SERVICE_SPECS_PART2: ServiceExtraSpec[] = [
+  {
+    prefix: 'APP',
+    startNum: 1001,
+    component: 'app',
+    assignees: ['송중기', '김태리'],
+    extraCount: 252,
+    windows: [
+      { sprint: 'S1', created: '2026-01-12', resolved: '2026-01-13' },
+      { sprint: 'S2', created: '2026-01-30', resolved: '2026-02-02' },
+      { sprint: 'S4', created: '2026-02-24', resolved: '2026-02-25' },
+      { sprint: 'S5', created: '2026-03-05', resolved: '2026-03-06' },
+      { sprint: 'S5', created: '2026-03-17', resolved: '2026-03-18' },
+      { sprint: 'S7', created: '2026-04-15', resolved: '2026-04-16' },
+      { sprint: 'S9', created: '2026-05-28', resolved: '2026-05-29' },
+      { sprint: 'S11', created: '2026-06-16', resolved: '2026-06-17' },
+    ],
+    summaries: [
+      '푸시 알림 배지 카운트 동기화 누락',
+      '딥링크 진입 후 화면 스택 꼬임 현상',
+      '웹뷰 파일 선택 취소 시 로딩 고정',
+      '백그라운드 복귀 시 세션 재연결 지연',
+      '이미지 캐시 용량 초과 자동 정리 실패',
+      'QR 스캔 화면 회전 시 카메라 멈춤',
+      '다크모드 전환 시 상단바 색상 미반영',
+      '앱 위젯 갱신 타이밍 지연 오류',
+    ],
+  },
+  {
+    prefix: 'ORD',
+    startNum: 1001,
+    component: 'order',
+    assignees: ['류준열', '전여빈'],
+    extraCount: 245,
+    windows: [
+      { sprint: 'S1', created: '2026-01-16', resolved: '2026-01-19' },
+      { sprint: 'S4', created: '2026-02-27', resolved: '2026-03-03' },
+      { sprint: 'S6', created: '2026-03-18', resolved: '2026-03-19' },
+      { sprint: 'S7', created: '2026-04-09', resolved: '2026-04-10' },
+      { sprint: 'S8', created: '2026-05-06', resolved: '2026-05-07' },
+      { sprint: 'S9', created: '2026-05-20', resolved: '2026-05-21' },
+      { sprint: 'S10', created: '2026-06-15', resolved: '2026-06-16' },
+    ],
+    summaries: [
+      '장바구니 수량 변경 시 할인금액 오차',
+      '도서산간 추가배송비 조건 누락',
+      '묶음배송 송장번호 매핑 불일치',
+      '부분취소 후 재고 복원 지연 오류',
+      '예약배송 출고일 계산 경계 오류',
+      '반품 수거지 기본값 미적용 현상',
+      '선물하기 만료 주문 자동취소 누락',
+      '합포장 박스 수량 산정 오류',
+    ],
+  },
+  {
+    prefix: 'ADM',
+    startNum: 1001,
+    component: 'admin',
+    assignees: ['문가영', '차은우'],
+    extraCount: 237,
+    windows: [
+      { sprint: 'S2', created: '2026-01-29', resolved: '2026-01-30' },
+      { sprint: 'S3', created: '2026-02-16', resolved: '2026-02-17' },
+      { sprint: 'S6', created: '2026-03-23', resolved: '2026-03-24' },
+      { sprint: 'S8', created: '2026-04-23', resolved: '2026-04-24' },
+      { sprint: 'S9', created: '2026-05-15', resolved: '2026-05-18' },
+      { sprint: 'S11', created: '2026-06-19', resolved: '2026-06-22' },
+    ],
+    summaries: [
+      '운영자 검색 필터 초기화 미작동',
+      '엑셀 일괄 다운로드 날짜 포맷 깨짐',
+      '배너 예약 노출 시간대 UTC 오차',
+      '감사로그 CSV 한글 인코딩 깨짐',
+      '쿠폰 대량 발급 배치 응답 지연',
+      '권한 변경 이력 저장 누락 오류',
+      '정산 대사 페이지 이동 시 필터 리셋',
+      '대시보드 기간 조회 경계일 누락',
+    ],
+  },
+];
+
+const SAMPLE_EXTRA_PRIORITIES = ['High', 'Medium', 'High', 'Critical', 'Medium', 'Low'];
+const SAMPLE_FALSE_RESOLUTIONS = ['Duplicate', 'Not a Bug', 'Cannot Reproduce'] as const;
+
+function buildSpecRows(spec: ServiceExtraSpec, keyOffset = 0): string[] {
+  const rows: string[] = [];
+  for (let i = 0; i < spec.extraCount; i++) {
+    const key = `${spec.prefix}-${spec.startNum + keyOffset + i}`;
+    const win = spec.windows[i % spec.windows.length];
+    const assignee = spec.assignees[i % spec.assignees.length];
+    const mod = i % 25;
+    const isPending = mod === 24;
+    const isFalse = !isPending && (mod === 3 || mod === 8 || mod === 14 || mod === 19);
+    const status = isPending ? (i % 2 === 0 ? 'Open' : 'In Progress') : i % 3 === 0 ? 'Done' : 'Closed';
+    const resolution = isPending
+      ? 'Unresolved'
+      : isFalse
+        ? SAMPLE_FALSE_RESOLUTIONS[i % SAMPLE_FALSE_RESOLUTIONS.length]
+        : 'Fixed';
+    const resolved = isPending ? '' : win.resolved;
+    const priority = isFalse ? 'Low' : SAMPLE_EXTRA_PRIORITIES[i % SAMPLE_EXTRA_PRIORITIES.length];
+    const label = isFalse && resolution === 'Duplicate' ? 'dup' : '';
+    const summary = `${spec.summaries[i % spec.summaries.length]} (${i + 1})`;
+
+    rows.push(
+      [
+        key,
+        win.created,
+        win.resolved,
+        resolved,
+        'Bug',
+        status,
+        resolution,
+        priority,
+        label,
+        '',
+        '',
+        spec.component,
+        '',
+        win.sprint,
+        '',
+        assignee,
+        summary,
+      ].join('\t')
+    );
+  }
+  return rows;
+}
+
+function buildTopAssigneeRows(): string[] {
+  const paySpec = SAMPLE_SERVICE_SPECS_PART1[0];
+  const validCount = 163;
+  const falseCount = 2;
+  const totalCount = validCount + falseCount;
+  const rows: string[] = [];
+
+  for (let i = 0; i < totalCount; i++) {
+    const key = `PAY-${2001 + i}`;
+    const win = paySpec.windows[i % paySpec.windows.length];
+    const status = i % 3 === 0 ? 'Done' : 'Closed';
+    const isFalse = i >= validCount;
+    const resolution = isFalse ? (i % 2 === 0 ? 'Duplicate' : 'Not a Bug') : 'Fixed';
+    const priority = isFalse ? 'Low' : SAMPLE_EXTRA_PRIORITIES[i % SAMPLE_EXTRA_PRIORITIES.length];
+    const label = isFalse && resolution === 'Duplicate' ? 'dup' : '';
+    const summary = `${paySpec.summaries[i % paySpec.summaries.length]} (${i + 1})`;
+
+    rows.push(
+      [
+        key,
+        win.created,
+        win.resolved,
+        win.resolved,
+        'Bug',
+        status,
+        resolution,
+        priority,
+        label,
+        '',
+        '',
+        'pay',
+        '',
+        win.sprint,
+        '',
+        '위타짱짱맨',
+        summary,
+      ].join('\t')
+    );
+  }
+  return rows;
+}
+
+function buildPart1ExtraRows(): string {
+  const rows: string[] = [];
+  for (const spec of SAMPLE_SERVICE_SPECS_PART1) {
+    rows.push(...buildSpecRows(spec));
+  }
+  rows.push(...buildTopAssigneeRows());
+  return rows.join('\n');
+}
+
+function buildPart2ExtraRows(): string {
+  const rows: string[] = [];
+  for (const spec of SAMPLE_SERVICE_SPECS_PART2) {
+    rows.push(...buildSpecRows(spec));
+  }
+  return rows.join('\n');
+}
+
 export function createSixServiceSampleDatasets(): {
   datasets: DatasetConfig[];
   prefixNames: Record<string, string>;
@@ -249,14 +537,14 @@ export function createSixServiceSampleDatasets(): {
         'ds-sample-part1',
         '샘플A',
         'jira_export_part1.tsv',
-        SAMPLE_PART1_TSV,
+        `${SAMPLE_PART1_TSV}\n${buildPart1ExtraRows()}`,
         'MDY'
       ),
       buildSampleDataset(
         'ds-sample-part2',
         '샘플B',
         'jira_export_part2.tsv',
-        SAMPLE_PART2_TSV,
+        `${SAMPLE_PART2_TSV}\n${buildPart2ExtraRows()}`,
         'DMY'
       ),
     ],

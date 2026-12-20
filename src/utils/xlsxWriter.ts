@@ -305,7 +305,7 @@ export async function buildXlsxBuffer(sheets: XlsxSheetDef[]): Promise<ArrayBuff
       : (ExcelJS as unknown as { default?: typeof ExcelJS }).default
   ) ?? ExcelJS;
   const wb = new ExcelNamespace.Workbook();
-  wb.creator = 'JiraLens';
+  wb.creator = 'WETA JIRA';
   wb.created = new Date();
   wb.calcProperties.fullCalcOnLoad = true;
 

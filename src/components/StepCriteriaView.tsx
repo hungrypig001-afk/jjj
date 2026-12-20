@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowRight,
   Check,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import {
   AnalysisResult,
@@ -17,12 +18,25 @@ import {
   WaterfallStepSummary,
 } from '../types/jira';
 import { createEmptyServiceCriteria } from '../utils/engine';
+import {
+  getCurrentNavState,
+  pushNavPatch,
+  replaceNavPatch,
+  subscribeNavPop,
+} from '../utils/navHistory';
+import { UndoRedoButtons } from './UndoRedoButtons';
 
 interface StepCriteriaViewProps {
   result: AnalysisResult;
   criteriaState: CriteriaState;
   showValidationAttempt?: boolean;
   onChangeCriteriaState: (next: CriteriaState) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoCount?: number;
+  redoCount?: number;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onBackToInput: () => void;
   onNext: () => void;
 }
@@ -86,11 +100,48 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
   criteriaState,
   showValidationAttempt = false,
   onChangeCriteriaState,
+  canUndo = false,
+  canRedo = false,
+  undoCount = 0,
+  redoCount = 0,
+  onUndo,
+  onRedo,
   onBackToInput,
   onNext,
 }) => {
-  const [activeTab, setActiveTab] = useState<'__global__' | string>('__global__');
+  const [activeTab, setActiveTab] = useState<'__global__' | string>(() => {
+    const saved = getCurrentNavState().criteriaTab;
+    if (saved && (saved === '__global__' || result.services.includes(saved))) {
+      return saved;
+    }
+    return '__global__';
+  });
   const [expandedKeysMap, setExpandedKeysMap] = useState<Record<string, boolean>>({});
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+
+  const initialTabRef = useRef(activeTab);
+  useEffect(() => {
+    replaceNavPatch({ criteriaTab: initialTabRef.current });
+    return subscribeNavPop((nav) => {
+      if (nav.criteriaTab) {
+        setActiveTab(nav.criteriaTab);
+      }
+    });
+  }, []);
+
+  const selectTab = (next: '__global__' | string) => {
+    setActiveTab(next);
+    pushNavPatch({ criteriaTab: next });
+  };
+
+  useEffect(() => {
+    if (!showResetConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowResetConfirm(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showResetConfirm]);
 
   const isGlobal = activeTab === '__global__' || !result.services.includes(activeTab);
   const currentService = isGlobal ? null : activeTab;
@@ -206,6 +257,14 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
     }));
   };
 
+  const manualVerdictCount =
+    isGlobal || isUsingOverride
+      ? Object.keys(activeCriteria.comboVerdicts).length +
+        Object.keys(activeCriteria.falseVerdicts).length +
+        Object.keys(activeCriteria.validVerdicts).length
+      : 0;
+  const hasManualVerdicts = manualVerdictCount > 0;
+
   const resetVerdicts = () => {
     updateCurrentCriteria((prev) => ({
       ...prev,
@@ -213,6 +272,7 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
       falseVerdicts: {},
       validVerdicts: {},
     }));
+    setShowResetConfirm(false);
   };
 
   const scopedTotals = useMemo(() => {
@@ -568,14 +628,29 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
           </p>
         </div>
         <div className="flex flex-col items-end gap-1 shrink-0">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={resetVerdicts}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> 자동 제안 초기화
-            </button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {onUndo && onRedo && (
+              <UndoRedoButtons
+                canUndo={canUndo}
+                canRedo={canRedo}
+                undoCount={undoCount}
+                redoCount={redoCount}
+                onUndo={onUndo}
+                onRedo={onRedo}
+              />
+            )}
+            {hasManualVerdicts && (
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> 자동 제안 초기화
+                <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-400">
+                  {manualVerdictCount}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onNext}
@@ -637,7 +712,7 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
           {blockerFocusService && activeTab !== blockerFocusService && (
             <button
               type="button"
-              onClick={() => setActiveTab(blockerFocusService)}
+              onClick={() => selectTab(blockerFocusService)}
               className="rounded-md bg-orange-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-orange-700 whitespace-nowrap shrink-0"
             >
               {blockerFocusService} 탭으로 이동
@@ -674,7 +749,7 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
         <button
           type="button"
-          onClick={() => setActiveTab('__global__')}
+          onClick={() => selectTab('__global__')}
           className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
             isGlobal
               ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
@@ -689,7 +764,7 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
             <button
               key={d.service}
               type="button"
-              onClick={() => setActiveTab(d.service)}
+              onClick={() => selectTab(d.service)}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                 active
                   ? 'bg-blue-600 text-white font-semibold'
@@ -1011,6 +1086,76 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
           </span>
         )}
       </div>
+      {/* Custom Reset Confirmation Modal */}
+      {showResetConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
+          onClick={() => setShowResetConfirm(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reset-verdicts-modal-title"
+            className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2
+                    id="reset-verdicts-modal-title"
+                    className="text-sm font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    자동 제안으로 초기화할까요?
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    <strong className="font-semibold text-slate-800 dark:text-slate-200">
+                      {isGlobal ? '전체 대표 기준' : `${currentService} 별도 기준`}
+                    </strong>
+                    에서 직접 변경한 분류{' '}
+                    <strong className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {manualVerdictCount}건
+                    </strong>
+                    이 기본 자동 제안 값으로 되돌아갑니다.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="초기화 확인 팝업 닫기"
+                onClick={() => setShowResetConfirm(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50/70 dark:bg-slate-800/40 text-[11.5px] text-slate-500 dark:text-slate-400">
+              초기화 후에도 취소 버튼(Ctrl+Z)으로 되돌릴 수 있습니다.
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(false)}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={resetVerdicts}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#b84a5e] hover:bg-[#9f3d4f] px-3.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> 초기화
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

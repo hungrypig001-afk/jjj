@@ -28,6 +28,12 @@ import {
   lookupJiraFieldStandard,
   parseDelimited,
 } from '../utils/parser';
+import {
+  getCurrentNavState,
+  pushNavPatch,
+  replaceNavPatch,
+  subscribeNavPop,
+} from '../utils/navHistory';
 
 interface StepInputViewProps {
   datasets: DatasetConfig[];
@@ -56,11 +62,35 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
   onClearAll,
   onNext,
 }) => {
-  const [selectedId, setSelectedId] = useState<string>(datasets[0]?.id || '');
+  const [selectedId, setSelectedId] = useState<string>(() => {
+    const savedId = getCurrentNavState().inputDatasetId;
+    if (savedId && datasets.some((d) => d.id === savedId)) return savedId;
+    return datasets[0]?.id || '';
+  });
   const [dragOver, setDragOver] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [showMethodGuide, setShowMethodGuide] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const datasetsRef = useRef(datasets);
+  datasetsRef.current = datasets;
+  const initialSelectedRef = useRef(selectedId);
+
+  useEffect(() => {
+    if (initialSelectedRef.current) {
+      replaceNavPatch({ inputDatasetId: initialSelectedRef.current });
+    }
+    return subscribeNavPop((nav) => {
+      if (nav.inputDatasetId && datasetsRef.current.some((d) => d.id === nav.inputDatasetId)) {
+        setSelectedId(nav.inputDatasetId);
+      }
+    });
+  }, []);
+
+  const selectDatasetTab = (id: string) => {
+    setSelectedId(id);
+    pushNavPatch({ inputDatasetId: id });
+  };
 
   useEffect(() => {
     if (!showMethodGuide) return;
@@ -80,13 +110,14 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
   const totalRows = parsedDatasets.reduce((sum, p) => sum + p.dataRowCount, 0);
 
   const rawRowsPreview = useMemo(() => {
-    if (!activeConfig || !activeConfig.rawText.trim()) return [];
+    if (!showMore || !activeConfig || !activeConfig.rawText.trim()) return [];
+    const sampleHead = activeConfig.rawText.slice(0, 32768);
     const delim =
       activeConfig.delimiter === 'auto'
-        ? detectDelimiter(activeConfig.rawText)
+        ? detectDelimiter(sampleHead)
         : activeConfig.delimiter;
-    return parseDelimited(activeConfig.rawText, delim).slice(0, 5);
-  }, [activeConfig]);
+    return parseDelimited(sampleHead, delim).slice(0, 5);
+  }, [showMore, activeConfig]);
 
   const updateDataset = (id: string, patch: Partial<DatasetConfig>) => {
     onChangeDatasets(datasets.map((d) => (d.id === id ? { ...d, ...patch } : d)));
@@ -235,7 +266,7 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    <button type="button" onClick={() => setSelectedId(d.id)}>
+                    <button type="button" onClick={() => selectDatasetTab(d.id)}>
                       {d.serviceName} ({p?.dataRowCount ?? 0}행)
                     </button>
                     <button
@@ -643,17 +674,25 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
                   1. 진성 이슈 (유효 결함)
                 </div>
                 <p className="text-slate-600 dark:text-slate-300">
-                  실제 수정으로 이어졌거나 추후 수정하기로 확정된 결함입니다.
+                  실제 수정으로 이어졌거나 추후 수정하기로 확정된 결함입니다. (상태 단독 선택만으로는 진성으로 자동 확정하지 않습니다.)
                 </p>
                 <ul className="space-y-1 text-slate-700 dark:text-slate-300 list-disc pl-4">
                   <li>
-                    <span className="font-semibold">수정 완료</span>: 상태가{' '}
-                    <span className="font-mono">Closed / Done / Resolved / 종료</span>이고, 해결책이{' '}
-                    <span className="font-mono">Fixed / Done / 수정완료 / 해결됨 / 조치완료</span>인 경우
+                    <span className="font-semibold">수정 완료</span>: 상태가 종료(
+                    <span className="font-mono">Closed / Done / Resolved / Verified / Completed / 종료 / 종료됨 / 완료 / 해결됨 / 배포완료 / 검증완료</span>
+                    )이고, 해결책(또는 비상태 기준 열)이{' '}
+                    <span className="font-mono">Fixed / Done / Resolved / Completed / 수정완료 / 조치완료 / 해결됨 / 배포완료 / 반영완료 / 패치완료 / 결함수정 / 수정</span>
+                    인 경우
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {' '}(단, <span className="font-mono">미수정 · 수정안함 · 수정불가 · 수정중 · 미완료 · 미해결 · not fixed · unfixed · unresolved</span> 등 부정어 제외)
+                    </span>
                   </li>
                   <li>
-                    <span className="font-semibold">추후 수정</span>: 상태 또는 해결책에{' '}
-                    <span className="font-mono">Deferred / 추후수정</span>이 포함된 경우
+                    <span className="font-semibold">추후 수정</span>: 상태·해결책(또는 상태가 기준에 없을 때 선택한 비상태 열)에{' '}
+                    <span className="font-mono">Deferred / 추후수정 / 추후 수정</span>이 포함된 경우
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {' '}(미종료 상태여도 예외 없이 진성으로 자동 분류)
+                    </span>
                   </li>
                 </ul>
               </div>
@@ -664,20 +703,28 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
                   2. 가성 이슈 (비유효 · 제외 대상)
                 </div>
                 <p className="text-slate-600 dark:text-slate-300">
-                  선택한 열(상태, 해결책, 레이블 등)에 아래 성격의 값이 포함되면 가성 이슈로 분류합니다.
+                  선택한 열에 아래 값이 포함되면 <strong>중복 → 이슈아님 → 재현불가</strong> 순서로 자동 분류합니다.
+                  단, 상태가 미종료(<span className="font-mono">Open / In Progress</span> 등)인 채로 가성 값이 들어 있으면 가성으로 확정하지 않고{' '}
+                  <span className="font-semibold text-orange-700 dark:text-orange-300">확인 필요</span>로 분리합니다.
                 </p>
                 <ul className="space-y-1 text-slate-700 dark:text-slate-300 list-disc pl-4">
                   <li>
                     <span className="font-semibold text-amber-700 dark:text-amber-300">중복</span>:{' '}
-                    <span className="font-mono">Duplicate, 중복, 기등록</span> 등 이미 등록된 동일 이슈
+                    <span className="font-mono">Duplicate, dup, 중복, 중복등록, 기등록, 동일이슈</span>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {' '}(<span className="font-mono">중복아님 · 비중복 · not duplicate · non-duplicate</span> 제외)
+                    </span>
                   </li>
                   <li>
                     <span className="font-semibold text-rose-700 dark:text-rose-300">이슈아님</span>:{' '}
-                    <span className="font-mono">Not a Bug, Invalid, Normal, 정상동작, 설계사양, 단순문의, 오탐</span> 등 비결함 건
+                    <span className="font-mono">Not a Bug, Invalid, Working as Designed, By Design, As Designed, 오탐, 이슈아님, 정상동작, 정상 케이스, 정상, 설계사양, 기획사양, 사양, 스펙, 단순문의, 문의, 질의, 반려</span>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {' '}(<span className="font-mono">비정상 · 정상아님 · 정상화</span> 제외)
+                    </span>
                   </li>
                   <li>
                     <span className="font-semibold text-violet-700 dark:text-violet-300">재현불가</span>:{' '}
-                    <span className="font-mono">Cannot Reproduce, Incomplete, Obsolete, Declined, 재현불가, 정보부족, 취소, 폐기</span> 등
+                    <span className="font-mono">Cannot Reproduce, Can&apos;t Reproduce, Unreproducible, Incomplete, Obsolete, Declined, 재현불가, 재현안됨, 미재현, 미수정, 수정안함, 수정불가, 취소, 폐기, 정보부족</span>
                   </li>
                 </ul>
               </div>
@@ -685,16 +732,22 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
               {/* 3. Open & Review */}
               <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-1.5 text-slate-600 dark:text-slate-300">
                 <div className="font-bold text-slate-800 dark:text-slate-200">
-                  3. 오픈이슈 · 확인 필요
+                  3. 오픈이슈 · 확인 필요 · 매칭 규칙
                 </div>
                 <ul className="space-y-1 list-disc pl-4">
                   <li>
                     <span className="font-semibold text-slate-800 dark:text-slate-200">오픈이슈</span>:{' '}
-                    <span className="font-mono">Open, In Progress, To Do, 진행중, 확인중</span> 등 해결책 없이 진행 중인 미종료 건
+                    <span className="font-mono">Open, To Do, Backlog, In Progress, In Review, Reopened, Waiting, New, 진행중, 확인중, 검토중, 접수, 신규, 대기, 재오픈</span> 등 미종료 상태이면서 해결책이 비어 있거나 미해결(<span className="font-mono">Unresolved · None · - · 없음 · 미정 · 미해결</span>)로 간주되는 건
                   </li>
                   <li>
                     <span className="font-semibold text-orange-600 dark:text-orange-400">확인 필요</span>:{' '}
                     자동 기준만으로 진성/가성을 단정할 수 없는 건으로, 2단계에서 직접 분류해야 다음 단계로 진행됩니다.
+                    (예: <span className="font-mono">Won&apos;t Do / Won&apos;t Fix / 보류</span>, 목록에 없는 상태·해결책 값, 종료 상태 단독 선택, 해결책 빈값 종결, 미종료+해결책 입력, 미종료+가성 값 입력, 해결책 단독 <span className="font-mono">Unresolved</span>이면서 상태가 미확정인 건)
+                  </li>
+                  <li>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">우선순위 · 경계 매칭</span>:{' '}
+                    직접 지정한 분류(2단계 조합 변경 · 이슈 목록 개별 변경)가 자동 제안보다 항상 우선합니다.
+                    짧고 모호한 단어(<span className="font-mono">dup, new, done, 정상, 사양, 문의, 질의, 취소, 반려, 보류, 접수, 신규, 대기, 완료, 수정</span>)는 부분 문자열이 아닌 단어/구분자 단위로만 매칭합니다.
                   </li>
                 </ul>
               </div>
@@ -707,17 +760,17 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
                 <ul className="space-y-1.5 text-slate-700 dark:text-slate-300 list-disc pl-4">
                   <li>
                     <span className="font-semibold">Won&apos;t Do / Won&apos;t Fix · 보류 값</span>:
-                    정상 동작(<span className="font-mono">Not a Bug · Normal</span>)으로 닫힌 건은 바로 가성 이슈로 분류되지만,{' '}
-                    <span className="font-mono">Won&apos;t Do / Won&apos;t Fix</span>는 실제 결함을 우선순위상 안 고친 건(진성)인지, 수정이 불필요한 요청을 닫은 건(가성)인지 팀마다 해석이 달라{' '}
+                    정상 동작(<span className="font-mono">Not a Bug · Working as Designed</span>) 등은 바로 가성 이슈로 분류되지만,{' '}
+                    <span className="font-mono">Won&apos;t Do / Won&apos;t Fix / 보류</span>는 실제 결함을 우선순위상 안 고친 건(진성)인지 수정이 불필요해 닫은 건(가성)인지 팀마다 해석이 달라{' '}
                     <span className="font-semibold text-orange-700 dark:text-orange-300">확인 필요</span>로 분리됩니다.
                   </li>
                   <li>
                     <span className="font-semibold">해결책 누락 및 상태 불일치</span>:{' '}
-                    <span className="font-mono">Closed</span>인데 해결책이 비어 있거나, 미종료(<span className="font-mono">Open</span>) 상태인데 해결책이 적힌 건은 자동 확정하지 않고 확인 필요로 표시합니다.
+                    종료 상태인데 해결책이 비어 있거나(<span className="font-mono">Unresolved · None · - · 없음 · 미정 · 미해결</span> 포함), 미종료 상태인데 해결책(추후수정 제외) 또는 가성 값이 적힌 건은 자동 확정하지 않고 확인 필요로 표시합니다.
                   </li>
                   <li>
-                    <span className="font-semibold">Deferred(추후 수정) · 재현불가 기준</span>:
-                    기본 기준은 <span className="font-mono">Deferred</span>를 진성, <span className="font-mono">재현불가</span>를 가성으로 봅니다. 팀 기준이 다르면 2단계에서 조합별 판정을 바꿀 수 있습니다.
+                    <span className="font-semibold">Deferred(추후 수정) · 미수정/재현불가 기준</span>:
+                    현재 코드는 <span className="font-mono">Deferred / 추후수정</span>을 진성, <span className="font-mono">재현불가 · 미수정 · 수정안함 · 수정불가</span>를 가성(재현불가)으로 기본 제안합니다. 팀 기준이 다르면 2단계에서 조합별 판정을 바꿀 수 있습니다.
                   </li>
                   <li>
                     <span className="font-semibold">서비스별 입력 열 차이</span>:

@@ -9,6 +9,12 @@ interface StepRoundsViewProps {
   roundConfig: RoundConfig;
   onChangeRoundConfig: (next: RoundConfig) => void;
   onResetRounds: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoCount?: number;
+  redoCount?: number;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onBackToInput: () => void;
   onNext: () => void;
   externalFocusRequest?: { service: string; rangeId?: string; nonce: number } | null;
@@ -20,6 +26,12 @@ export const StepRoundsView: React.FC<StepRoundsViewProps> = ({
   roundConfig,
   onChangeRoundConfig,
   onResetRounds,
+  canUndo = false,
+  canRedo = false,
+  undoCount = 0,
+  redoCount = 0,
+  onUndo,
+  onRedo,
   onBackToInput,
   onNext,
   externalFocusRequest,
@@ -147,6 +159,12 @@ export const StepRoundsView: React.FC<StepRoundsViewProps> = ({
           setLocalValidationShown(false);
           onResetRounds();
         }}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        undoCount={undoCount}
+        redoCount={redoCount}
+        onUndo={onUndo}
+        onRedo={onRedo}
         focusRequest={activeFocusRequest}
       />
 
