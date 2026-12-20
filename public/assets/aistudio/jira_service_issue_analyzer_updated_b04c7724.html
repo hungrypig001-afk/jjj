@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jira 서비스별 이슈 분석기</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#182230;--muted:#64748b;--line:#dce3ec;--blue:#2563eb;--green:#059669;--amber:#d97706;--red:#dc2626}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1250px;margin:auto;padding:26px 18px 60px}.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:20px}
+h1{font-size:25px;margin:0 0 5px}h2{font-size:17px;margin:0 0 14px}.sub,.hint{color:var(--muted)}.sub{font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:18px;margin:14px 0;box-shadow:0 2px 8px #17255408}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.field{flex:1;min-width:180px}.field.small{flex:0 1 150px}
+label{display:block;font-weight:650;font-size:12px;margin:0 0 5px;color:#475569}
+input,select,textarea,button{font:inherit}input,select,textarea{width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:9px 10px;background:white;color:var(--ink)}
+textarea{min-height:145px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+button{border:0;border-radius:8px;padding:9px 13px;background:var(--blue);color:white;font-weight:650;cursor:pointer}
+button.secondary{background:#e8eef8;color:#1e3a8a}button.ghost{background:#f1f5f9;color:#334155}button.danger{background:#fee2e2;color:#991b1b}
+button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.pill{display:inline-block;padding:3px 8px;border-radius:99px;background:#eff6ff;color:#1d4ed8;font-size:11px;font-weight:700}
+.notice{background:#fffbeb;border:1px solid #fde68a;color:#854d0e;border-radius:9px;padding:10px 12px;font-size:12px;margin-top:10px}
+.dataset{border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.dataset-head{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}
+.config{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:10px;margin-top:12px}
+.config .wide{grid-column:span 2}
+.metrics{display:grid;grid-template-columns:repeat(5,minmax(120px,1fr));gap:10px}
+.metric{padding:13px;border:1px solid var(--line);border-radius:10px;background:#fff}.metric small{color:var(--muted);display:block}.metric strong{font-size:24px;display:block;margin-top:3px;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:right}th{background:#f8fafc;color:#475569;font-weight:700}th:first-child,td:first-child{text-align:left}td:first-child{font-weight:650}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:9px}
+.chart{display:flex;align-items:end;gap:9px;height:190px;padding:12px 5px 0;border-bottom:1px solid var(--line)}
+.barcol{flex:1;min-width:35px;height:100%;display:flex;flex-direction:column;justify-content:end;align-items:center;gap:5px}
+.bar{width:min(42px,80%);background:#3b82f6;border-radius:5px 5px 0 0;min-height:2px;position:relative}
+.bar span{position:absolute;top:-20px;left:50%;transform:translateX(-50%);font-size:10px;color:#475569}
+.barlabel{font-size:11px;color:var(--muted)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.status{font-size:12px;color:var(--muted);margin-top:8px}
+@media(max-width:850px){.config{grid-template-columns:repeat(2,minmax(140px,1fr))}.metrics{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.config{grid-template-columns:1fr}.config .wide{grid-column:span 1}.top{display:block}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div><h1>Jira 서비스별 이슈 분석기</h1><div class="sub">2026년 1~6월 · 서비스별 판정 기준 설정 · 월별 진성 이슈 집계</div></div>
+    <span class="pill">브라우저 내 로컬 분석</span>
+  </div>
+
+  <div class="card">
+    <h2>1. Jira Export 데이터 입력</h2>
+    <div class="hint">서비스별 Export 표를 각각 붙여넣고 서비스명을 지정하세요. 각 데이터셋의 헤더와 열 구성이 달라도 됩니다. 엑셀/Jira 표를 복사하면 탭 구분 데이터로 붙여넣을 수 있습니다.</div>
+    <div id="datasets"></div>
+    <div class="actions">
+      <button class="secondary" id="addBtn">＋ 서비스 데이터 추가</button>
+      <button class="ghost" id="sampleBtn">예시 데이터 불러오기</button>
+      <button class="ghost" id="clearBtn">전체 비우기</button>
+    </div>
+    <div class="notice">개인정보·고객정보가 포함된 원본은 외부에 업로드하지 마세요. 이 도구는 입력 데이터를 서버로 전송하지 않고 현재 브라우저 안에서만 처리합니다.</div>
+  </div>
+
+  <div class="card">
+    <h2>2. 분석 조건</h2>
+    <div class="row">
+      <div class="field small"><label>분석 시작월</label><input type="month" id="fromMonth" value="2026-01"></div>
+      <div class="field small"><label>분석 종료월</label><input type="month" id="toMonth" value="2026-06"></div>
+      <div class="field"><label>이슈 집계 기준</label><select id="dateMode"><option value="created">생성일(Created) 기준</option><option value="updated">수정일(Updated) 기준</option></select></div>
+    </div>
+     <div class="hint" style="margin-top:8px">각 데이터셋별로 이슈 Key, 날짜, 최종 상태 열, Duplicate 판정 열, 이슈아님 판정 열과 해당 판정값을 설정한 뒤 분석합니다.</div>
+    <div class="actions"><button id="analyzeBtn">정리하기 / 분석 실행</button></div>
+    <div id="globalStatus" class="status">데이터를 붙여넣으면 열 선택 항목이 표시됩니다.</div>
+  </div>
+
+  <div id="results" style="display:none">
+    <div class="card"><h2>3. 전체 요약</h2><div class="metrics" id="metrics"></div></div>
+    <div class="card"><h2>4. 월별 진성 이슈 추이</h2><div id="chart" class="chart"></div><div class="legend"><span><i class="dot" style="background:#3b82f6"></i>진성 이슈</span><span><i class="dot" style="background:#d97706"></i>미판정은 차트에서 제외</span></div></div>
+    <div class="card"><h2>5. 서비스별 · 월별 상세</h2><div class="tablewrap"><table id="resultTable"></table></div></div>
+    <div class="card"><h2>6. 데이터 품질 확인</h2><div id="warnings" class="hint"></div><div class="actions"><button class="secondary" id="csvBtn">CSV 다운로드</button></div></div>
+  </div>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+let datasets=[], nextId=1, lastRows=[], lastSummary=[];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function parseTSV(text){
+  const lines=text.replace(/\r\n/g,'\n').replace(/\r/g,'\n').split('\n');
+  return lines.map(line=>line.split('\t')).filter(row=>row.some(c=>c.trim()!==''));
+}
+function addDataset(name='',text=''){
+  const d={id:nextId++,name,text,headerRow:0,config:{}};datasets.push(d);renderDatasets();return d;
+}
+function optionsFor(d){
+  const rows=parseTSV(d.text);let idx=Math.max(0,Math.min(d.headerRow,Math.max(0,rows.length-1)));
+  return rows[idx]||[];
+}
+function selectHTML(id,key,label,cols,selected='',multiple=false){
+  let html=`<div class="field"><label>${label}</label><select data-id="${id}" data-key="${key}" ${multiple?'multiple':''}>`;
+  html+=`<option value="">-- 선택 --</option>`;
+  cols.forEach((c,i)=>html+=`<option value="${i}" ${String(i)===String(selected)?'selected':''}>${esc(c||'(빈 헤더)')} [${i+1}]</option>`);
+  return html+'</select></div>';
+}
+function renderDatasets(){
+ const root=$('#datasets');root.innerHTML='';
+ datasets.forEach(d=>{
+  const rows=parseTSV(d.text), cols=optionsFor(d);
+  const c=d.config;
+  const div=document.createElement('div');div.className='dataset';
+  div.innerHTML=`<div class="dataset-head"><strong>서비스 데이터 #${d.id}</strong><button class="danger" data-remove="${d.id}">삭제</button></div>
+   <div class="row"><div class="field"><label>서비스명</label><input data-id="${d.id}" data-prop="name" value="${esc(d.name)}" placeholder="예: 서비스 A"></div>
+   <div class="field small"><label>헤더 행 번호 (1부터)</label><input type="number" min="1" max="${Math.max(1,rows.length)}" data-id="${d.id}" data-prop="headerRow" value="${d.headerRow+1}"></div></div>
+   <label style="margin-top:10px">Jira Export 표 붙여넣기</label><textarea data-id="${d.id}" data-prop="text" placeholder="Jira에서 복사한 표를 여기에 붙여넣으세요. 첫 행이 헤더가 아니면 헤더 행 번호를 변경하세요.">${esc(d.text)}</textarea>
+   <div class="status">${rows.length?`인식된 행 ${rows.length}개 · 헤더 열 ${cols.length}개`:'표를 붙여넣으면 열 매핑 설정이 나타납니다.'}</div>
+   ${rows.length?`<div class="config">
+     ${selectHTML(d.id,'key','이슈 Key 열',cols,c.key)}
+     ${selectHTML(d.id,'date','생성일 / 기준 날짜 열',cols,c.date)}
+     ${selectHTML(d.id,'statusCol','최종 상태(Status) 열',cols,c.statusCol)}
+     ${selectHTML(d.id,'dupCol','Duplicate 판정 열',cols,c.dupCol)}
+     <div class="field wide"><label>Duplicate로 볼 값 (쉼표로 구분)</label><input data-id="${d.id}" data-config="dupVals" value="${esc(c.dupVals??'Duplicate')}" placeholder="Duplicate, 중복"></div>
+     ${selectHTML(d.id,'notCol','이슈아님 판정 열',cols,c.notCol)}
+     <div class="field wide"><label>이슈아님으로 볼 값 (쉼표로 구분)</label><input data-id="${d.id}" data-config="notVals" value="${esc(c.notVals??"Not a Bug, Invalid, Won't Do")}" placeholder="Not a Bug, Invalid, Won't Do"></div>
+     <div class="field wide"><label>종료 상태로 볼 값 (쉼표로 구분)</label><input data-id="${d.id}" data-config="closedVals" value="${esc(c.closedVals??'Closed, 종료됨')}" placeholder="Closed, 종료됨"></div>
+   </div>`:''}`;
+  root.appendChild(div);
+ });
+}
+$('#datasets').addEventListener('input',e=>{
+ const el=e.target,id=Number(el.dataset.id),d=datasets.find(x=>x.id===id);if(!d)return;
+ if(el.dataset.prop==='name')d.name=el.value;
+ if(el.dataset.prop==='text'){d.text=el.value;d.config={};renderDatasets();}
+ if(el.dataset.prop==='headerRow'){d.headerRow=Math.max(0,Number(el.value)-1);d.config={};renderDatasets();}
+ if(el.dataset.config)d.config[el.dataset.config]=el.value;
+});
+$('#datasets').addEventListener('change',e=>{
+ const el=e.target;if(el.dataset.key){const d=datasets.find(x=>x.id===Number(el.dataset.id));if(d)d.config[el.dataset.key]=el.value;}
+});
+$('#datasets').addEventListener('click',e=>{if(e.target.dataset.remove){datasets=datasets.filter(d=>d.id!==Number(e.target.dataset.remove));renderDatasets();}});
+$('#addBtn').onclick=()=>addDataset();
+$('#clearBtn').onclick=()=>{datasets=[];nextId=1;addDataset();$('#results').style.display='none';};
+$('#sampleBtn').onclick=()=>{
+ datasets=[];nextId=1;
+ addDataset('서비스 A',`Issue key\tCreated\tResolution\tStatus\tSummary
+AAA-1\t2026-01-04\tFixed\tDone\t로그인 오류
+AAA-2\t2026-01-08\tDuplicate\tClosed\t중복 등록
+AAA-3\t2026-02-11\tNot a Bug\tClosed\t정상 동작
+AAA-4\t2026-03-03\tFixed\tDone\t결제 오류
+AAA-5\t2026-03-14\t\tIn Progress\t확인 중`);
+ addDataset('서비스 B',`Key\t등록일\t처리결과\t상태\t제목
+BBB-1\t2026-01-10\t수정완료\t완료\t화면 오류
+BBB-2\t2026-01-15\t중복\t종료\t중복 이슈
+BBB-3\t2026-02-19\t오탐\t종료\t정상 케이스
+BBB-4\t2026-06-02\t수정완료\t완료\t검색 오류`);
+ renderDatasets();
+ // Configure service-specific values and columns
+ datasets[0].config={key:'0',date:'1',statusCol:'3',dupCol:'2',notCol:'2',dupVals:'Duplicate',notVals:"Not a Bug, Invalid, Won't Do",closedVals:'Closed'};
+ renderDatasets();
+ $('#globalStatus').textContent='예시 데이터가 입력됐습니다. 서비스별 열 매핑을 확인한 뒤 분석하세요.';
+};
+function norm(v){return String(v??'').trim().toLowerCase();}
+function splitVals(v){return String(v||'').split(',').map(x=>norm(x)).filter(Boolean);}
+function parseDate(v){
+ if(!v)return null;let s=String(v).trim();
+ let m=s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+ if(m)return `${m[1]}-${String(m[2]).padStart(2,'0')}`;
+ let d=new Date(s);if(!isNaN(d))return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+ return null;
+}
+function analyze(){
+ const from=$('#fromMonth').value,to=$('#toMonth').value;
+ if(!from||!to||from>to){alert('분석 시작월과 종료월을 확인하세요.');return;}
+ const all=[],warnings=[],seen=new Set();
+ datasets.forEach(d=>{
+  const rows=parseTSV(d.text);if(!rows.length){return;}
+  const headers=rows[d.headerRow]||[];
+  const cfg=d.config;
+  if(cfg.key==null||cfg.date==null||cfg.statusCol==null||cfg.dupCol==null||cfg.notCol==null){warnings.push(`${d.name||'이름 없는 서비스'}: 필수 열 매핑이 완료되지 않았습니다.`);return;}
+  const idx={key:+cfg.key,date:+cfg.date,status:+cfg.statusCol,dup:+cfg.dupCol,not:+cfg.notCol};
+  const dupVals=splitVals(cfg.dupVals||'Duplicate'),notVals=splitVals(cfg.notVals||"Not a Bug,Invalid,Won't Do"),closedVals=splitVals(cfg.closedVals||'Closed,종료됨');
+  for(let ri=d.headerRow+1;ri<rows.length;ri++){
+   const r=rows[ri];if(!r.some(x=>x.trim()))continue;
+   const key=(r[idx.key]||'').trim(),month=parseDate(r[idx.date]);
+   if(!key){warnings.push(`${d.name}: ${ri+1}행 - 이슈 Key가 비어 있어 제외했습니다.`);continue;}
+   if(!month||month<from||month>to)continue;
+   const unique=`${d.name}::${key}`;
+   if(seen.has(unique)){warnings.push(`${d.name}: ${key} 중복 행을 제외했습니다.`);continue;}seen.add(unique);
+   const dv=norm(r[idx.dup]),nv=norm(r[idx.not]),sv=norm(r[idx.status]);
+   const isDup=dupVals.includes(dv),isNot=notVals.includes(nv),isClosed=closedVals.includes(sv);
+   let type='미판정';
+   if(isDup&&isNot){type='분류 충돌';}
+   else if(isDup)type='Duplicate';
+   else if(isNot)type='이슈아님';
+   else if(isClosed)type='진성';
+   all.push({service:d.name||'서비스명 미입력',month,key,type});
+  }
+ });
+ const months=[];let [y,m]=from.split('-').map(Number),[ey,em]=to.split('-').map(Number);
+ while(y<ey||(y===ey&&m<=em)){months.push(`${y}-${String(m).padStart(2,'0')}`);m++;if(m===13){m=1;y++;}}
+ const services=[...new Set(all.map(x=>x.service))];
+ const summary=[];
+ services.forEach(s=>months.forEach(month=>{
+  const a=all.filter(x=>x.service===s&&x.month===month);
+  summary.push({service:s,month,total:a.length,dup:a.filter(x=>x.type==='Duplicate').length,not:a.filter(x=>x.type==='이슈아님').length,valid:a.filter(x=>x.type==='진성').length,pending:a.filter(x=>x.type==='미판정'||x.type==='분류 충돌').length,conflict:a.filter(x=>x.type==='분류 충돌').length});
+ }));
+ lastRows=all;lastSummary=summary;
+ renderResults(months,services,all,summary,warnings);
+}
+function renderResults(months,services,all,summary,warnings){
+ $('#results').style.display='block';
+ const totals={total:all.length,dup:all.filter(x=>x.type==='Duplicate').length,not:all.filter(x=>x.type==='이슈아님').length,valid:all.filter(x=>x.type==='진성').length,pending:all.filter(x=>x.type==='미판정'||x.type==='분류 충돌').length};
+ const items=[['전체 이슈',totals.total],['진성 이슈',totals.valid],['Duplicate',totals.dup],['이슈아님',totals.not],['미판정/충돌',totals.pending]];
+ $('#metrics').innerHTML=items.map(([l,v])=>`<div class="metric"><small>${l}</small><strong>${v.toLocaleString()}</strong></div>`).join('');
+ const monthly=months.map(m=>({m,v:all.filter(x=>x.month===m&&x.type==='진성').length}));
+ const max=Math.max(1,...monthly.map(x=>x.v));
+ $('#chart').innerHTML=monthly.map(x=>`<div class="barcol"><div class="bar" style="height:${Math.max(2,x.v/max*145)}px"><span>${x.v}</span></div><div class="barlabel">${x.m.slice(5)}월</div></div>`).join('');
+ let html='<tr><th>서비스</th><th>월</th><th>전체</th><th>진성</th><th>Duplicate</th><th>이슈아님</th><th>미판정/충돌</th></tr>';
+ summary.forEach(x=>html+=`<tr><td>${esc(x.service)}</td><td>${x.month}</td><td>${x.total}</td><td><b>${x.valid}</b></td><td>${x.dup}</td><td>${x.not}</td><td>${x.pending}</td></tr>`);
+ $('#resultTable').innerHTML=html;
+ const counts={};
+ all.forEach(x=>counts[x.type]=(counts[x.type]||0)+1);
+ $('#warnings').innerHTML=`총 ${all.length}건을 분석했습니다. 분류 결과: ${Object.entries(counts).map(([k,v])=>`${esc(k)} ${v}건`).join(' · ')||'데이터 없음'}<br>`+
+ (warnings.length?`<br><b>확인 필요</b><br>${warnings.slice(0,30).map(esc).join('<br>')}${warnings.length>30?`<br>외 ${warnings.length-30}건`:''}`:'추가 경고 없음');
+ $('#globalStatus').textContent=`분석 완료: ${all.length}건 · 서비스 ${services.length}개 · 월 ${months.length}개월`;
+}
+$('#analyzeBtn').onclick=analyze;
+$('#csvBtn').onclick=()=>{
+ const rows=[['서비스','월','전체 이슈','진성 이슈','Duplicate','이슈아님','미판정/충돌']];
+ lastSummary.forEach(x=>rows.push([x.service,x.month,x.total,x.valid,x.dup,x.not,x.pending]));
+ const csv='\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='jira_service_monthly_summary.csv';a.click();URL.revokeObjectURL(url);
+};
+addDataset();
+</script>
+</body>
+</html>

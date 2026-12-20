@@ -1,0 +1,6 @@
+{
+  "name": "JiraLens 이슈 분류 분석기",
+  "description": "다중 서비스 Jira export 데이터를 붙여넣어 모든 열을 조합한 규칙 기반으로 진성·가성(중복, 이슈아님, 재현불가) 이슈를 정밀 분석하고 시각화하는 로컬 분석 도구입니다.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
