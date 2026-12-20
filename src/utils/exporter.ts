@@ -102,6 +102,8 @@ export function filterResultByService(
   const monthlyMap = new Map<string, MonthlyMetric>();
   serviceMonthMetrics.forEach((m) => {
     const prev = monthlyMap.get(m.month);
+    const decided = m.valid + m.falseTotal;
+    const decidedValidRate = decided > 0 ? Number(((m.valid / decided) * 100).toFixed(1)) : 0;
     if (!prev) {
       monthlyMap.set(m.month, {
         month: m.month,
@@ -114,6 +116,7 @@ export function filterResultByService(
         review: m.review,
         pending: m.pending,
         validRate: m.validRate,
+        decidedValidRate,
         falseRate: m.falseRate,
       });
     } else {
@@ -126,6 +129,8 @@ export function filterResultByService(
       prev.review += m.review;
       prev.pending += m.pending;
       prev.validRate = prev.total > 0 ? Number(((prev.valid / prev.total) * 100).toFixed(1)) : 0;
+      const decTotal = prev.valid + prev.falseTotal;
+      prev.decidedValidRate = decTotal > 0 ? Number(((prev.valid / decTotal) * 100).toFixed(1)) : 0;
       prev.falseRate =
         prev.total > 0 ? Number(((prev.falseTotal / prev.total) * 100).toFixed(1)) : 0;
     }
@@ -154,7 +159,7 @@ export function filterResultByService(
   });
   const total = issues.length;
   const falseTotal = duplicate + not_bug + unreproducible;
-  const closedTotal = total - pending;
+  const nonPendingTotal = total - pending;
   const decidedTotal = valid + falseTotal;
 
   return {
@@ -176,7 +181,7 @@ export function filterResultByService(
       unreproducible,
       review,
       pending,
-      closedTotal,
+      nonPendingTotal,
       roundTotal: roundMetrics.length,
       validRate: total > 0 ? Number(((valid / total) * 100).toFixed(1)) : 0,
       falseRate: total > 0 ? Number(((falseTotal / total) * 100).toFixed(1)) : 0,

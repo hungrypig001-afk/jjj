@@ -1,4 +1,4 @@
-import { ColumnProfile, ColumnRole, DatasetConfig, ParsedDataset } from '../types/jira';
+import { ColumnProfile, ColumnRole, DatasetConfig, DateOrder, ParsedDataset } from '../types/jira';
 
 /**
  * RFC-4180 compliant delimiter-aware parser that handles quoted fields,
@@ -487,6 +487,7 @@ export function parseDatasetConfig(cfg: DatasetConfig): ParsedDataset {
       detectedDelimiter,
       mapping: cfg.mapping,
       dataRowCount: 0,
+      sourceFileName: cfg.sourceFileName,
     };
   }
 
@@ -509,6 +510,7 @@ export function parseDatasetConfig(cfg: DatasetConfig): ParsedDataset {
     detectedDelimiter,
     mapping: cfg.mapping,
     dataRowCount: dataRows.length,
+    sourceFileName: cfg.sourceFileName,
   };
 }
 
@@ -561,66 +563,173 @@ const MONTH_MAP: Record<string, string> = {
   dec: '12',
 };
 
-/**
- * Parses wide variety of Jira / Excel date formats into `YYYY-MM`.
- */
-export function parseMonth(raw: string): string | null {
+export interface ParsedDateParts {
+  y: number;
+  m: number;
+  d: number | null;
+  wasAmbiguous?: boolean;
+  swappedFromOrder?: boolean;
+}
+
+function isValidCalendarDate(y: number, m: number, d: number): boolean {
+  if (y < 1990 || y > 2100) return false;
+  if (m < 1 || m > 12) return false;
+  if (d < 1 || d > 31) return false;
+  const daysInMo = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return d <= daysInMo;
+}
+
+export function parseDateParts(raw: string, dateOrder: DateOrder = 'MDY'): ParsedDateParts | null {
   if (!raw) return null;
   const s = String(raw).trim();
   if (!s) return null;
 
-  // YYYY-MM-DD, YYYY.MM.DD, YYYY/MM/DD, YYYY-MM
-  let m = s.match(/^(\d{4})[-/.년\s]+(\d{1,2})(?:[-/.월\s]+(\d{1,2}))?/);
+  let cleanS = s;
+  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})[T\s]/);
+  if (isoMatch) {
+    cleanS = isoMatch[1];
+  }
+
+  let m = cleanS.match(/^(\d{4})[-/.년\s]+(\d{1,2})(?:[-/.월\s]+(\d{1,2}))?/);
   if (m) {
-    const year = Number(m[1]);
-    const month = Number(m[2]);
-    if (year >= 1990 && year <= 2100 && month >= 1 && month <= 12) {
-      return `${year}-${String(month).padStart(2, '0')}`;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = m[3] !== undefined ? Number(m[3]) : null;
+    if (d === null) {
+      if (y >= 1990 && y <= 2100 && mo >= 1 && mo <= 12) {
+        return { y, m: mo, d: null };
+      }
+    } else {
+      if (isValidCalendarDate(y, mo, d)) {
+        return { y, m: mo, d };
+      }
     }
   }
 
-  // Jira English export: 04/Jan/26 2:15 PM or 4/Jan/2026
   m = s.match(/^(\d{1,2})[/\s-]+([A-Za-z]{3})[a-z]*[/\s-]+(\d{2,4})/);
   if (m) {
-    const mon = MONTH_MAP[m[2].toLowerCase()];
-    if (mon) {
-      let year = Number(m[3]);
-      if (year < 100) year += 2000;
-      return `${year}-${mon}`;
+    const day = Number(m[1]);
+    const monStr = m[2].toLowerCase();
+    const monNum = MONTH_MAP[monStr];
+    if (monNum) {
+      let y = Number(m[3]);
+      if (y < 100) y += 2000;
+      const mo = Number(monNum);
+      if (isValidCalendarDate(y, mo, day)) {
+        return { y, m: mo, d: day };
+      }
     }
   }
 
-  // DD/MM/YYYY or MM/DD/YYYY (prefer YYYY/MM/DD already handled above)
-  m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/);
+  m = s.match(/^(\d{1,2})[/\s.-]+(\d{1,2})월[/\s.-]+(\d{2,4})/);
   if (m) {
-    const a = Number(m[1]);
-    const b = Number(m[2]);
-    const year = Number(m[3]);
-    const month = a > 12 ? b : b > 12 ? a : a;
-    if (month >= 1 && month <= 12) {
-      return `${year}-${String(month).padStart(2, '0')}`;
+    const day = Number(m[1]);
+    const mo = Number(m[2]);
+    let y = Number(m[3]);
+    if (y < 100) y += 2000;
+    if (isValidCalendarDate(y, mo, day)) {
+      return { y, m: mo, d: day };
     }
   }
 
-  // Excel serial date (e.g., 46023)
   if (/^\d{5}(\.\d+)?$/.test(s)) {
     const serial = parseFloat(s);
-    const utcDays = Math.floor(serial - 25569);
-    const d = new Date(utcDays * 86400 * 1000);
-    if (!isNaN(d.getTime())) {
-      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    if (serial >= 30000 && serial <= 80000) {
+      const utcDays = Math.floor(serial - 25569);
+      const dt = new Date(utcDays * 86400 * 1000);
+      if (!isNaN(dt.getTime())) {
+        const y = dt.getUTCFullYear();
+        const mo = dt.getUTCMonth() + 1;
+        const d = dt.getUTCDate();
+        if (isValidCalendarDate(y, mo, d)) {
+          return { y, m: mo, d };
+        }
+      }
     }
+    return null;
   }
 
-  const parsed = new Date(s);
-  if (!isNaN(parsed.getTime())) {
-    const year = parsed.getFullYear();
-    if (year >= 1990 && year <= 2100) {
-      return `${year}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
+  m = s.match(/^(\d{1,4})[/.-](\d{1,2})[/.-](\d{2,4})/);
+  if (m) {
+    let p1 = Number(m[1]);
+    let p2 = Number(m[2]);
+    let p3 = Number(m[3]);
+
+    let y: number, mo: number, d: number;
+    let wasAmbiguous = false;
+    let swappedFromOrder = false;
+
+    if (p1 >= 32 || m[1].length === 4) {
+      y = p1 < 100 ? p1 + 2000 : p1;
+      mo = p2;
+      d = p3;
+    } else if (m[3].length === 4) {
+      y = p3;
+      if (p1 > 12 && p2 <= 12) {
+        d = p1;
+        mo = p2;
+        swappedFromOrder = dateOrder === 'MDY';
+      } else if (p2 > 12 && p1 <= 12) {
+        mo = p1;
+        d = p2;
+        swappedFromOrder = dateOrder === 'DMY';
+      } else {
+        wasAmbiguous = true;
+        if (p1 > 12) {
+          d = p1;
+          mo = p2;
+        } else if (p2 > 12) {
+          mo = p1;
+          d = p2;
+        } else {
+          if (dateOrder === 'DMY') {
+            d = p1;
+            mo = p2;
+          } else {
+            mo = p1;
+            d = p2;
+          }
+        }
+      }
+    } else if (p1 >= 20 && p3 < 20) {
+      y = p1 < 100 ? p1 + 2000 : p1;
+      mo = p2;
+      d = p3;
+    } else {
+      y = p3 < 100 ? p3 + 2000 : p3;
+      if (p1 > 12 && p2 <= 12) {
+        d = p1;
+        mo = p2;
+      } else if (p2 > 12 && p1 <= 12) {
+        mo = p1;
+        d = p2;
+      } else {
+        wasAmbiguous = true;
+        if (dateOrder === 'DMY') {
+          d = p1;
+          mo = p2;
+        } else {
+          mo = p1;
+          d = p2;
+        }
+      }
+    }
+
+    if (isValidCalendarDate(y, mo, d)) {
+      return { y, m: mo, d, wasAmbiguous, swappedFromOrder };
     }
   }
 
   return null;
+}
+
+/**
+ * Parses wide variety of Jira / Excel date formats into `YYYY-MM`.
+ */
+export function parseMonth(raw: string, dateOrder: DateOrder = 'MDY'): string | null {
+  const parts = parseDateParts(raw, dateOrder);
+  if (!parts) return null;
+  return `${parts.y}-${String(parts.m).padStart(2, '0')}`;
 }
 
 export function normalizeText(v: string): string {

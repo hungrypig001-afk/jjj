@@ -7,6 +7,8 @@ import {
 
 export type { RoundConfig, DetectedDatePoint, ManualRoundRange, ManualRangeWarning };
 
+export type DateOrder = 'MDY' | 'DMY';
+
 export type IssueCategory =
   | 'valid'
   | 'duplicate'
@@ -43,6 +45,7 @@ export interface DatasetConfig {
   headerRow: number; // 0-indexed
   mapping: Partial<Record<ColumnRole, number>>;
   sourceFileName?: string;
+  dateOrder?: DateOrder;
 }
 
 export interface ParsedDataset {
@@ -54,6 +57,7 @@ export interface ParsedDataset {
   detectedDelimiter: 'tab' | 'comma' | 'semicolon';
   mapping: Partial<Record<ColumnRole, number>>;
   dataRowCount: number;
+  sourceFileName?: string;
 }
 
 export interface ColumnProfile {
@@ -178,7 +182,9 @@ export interface DataWarning {
     | 'duplicate_key_cross'
     | 'needs_review'
     | 'possible_dup_title'
-    | 'service_empty_col';
+    | 'service_empty_col'
+    | 'ambiguous_date'
+    | 'mixed_date_order';
   service: string;
   key?: string;
   rowNumber?: number;
@@ -196,6 +202,7 @@ export interface MonthlyMetric {
   review: number;
   pending: number;
   validRate: number;
+  decidedValidRate: number;
   falseRate: number;
 }
 
@@ -221,6 +228,7 @@ export interface RoundMetric {
   review: number;
   pending: number;
   validRate: number;
+  decidedValidRate: number;
   falseRate: number;
   datePoints: DetectedDatePoint[];
   isUnassigned?: boolean;
@@ -252,6 +260,7 @@ export interface ServiceMetric {
   review: number;
   pending: number;
   validRate: number;
+  decidedValidRate: number;
   falseRate: number;
 }
 
@@ -309,7 +318,7 @@ export interface AnalysisResult {
     unreproducible: number;
     review: number;
     pending: number;
-    closedTotal: number;
+    nonPendingTotal: number;
     roundTotal: number;
     validRate: number;
     falseRate: number;

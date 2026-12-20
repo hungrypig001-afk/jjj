@@ -48,6 +48,7 @@ export interface XlsxColumnDef {
   /** Subtle column highlight for body cells (e.g. 가성 합계 subtotal column) */
   bodyHighlight?: 'falseSum' | 'valid' | 'link';
   numFmt?: 'int' | 'pct';
+  note?: string;
 }
 
 export interface XlsxRowDef {
@@ -365,6 +366,9 @@ export async function buildXlsxBuffer(sheets: XlsxSheetDef[]): Promise<ArrayBuff
       };
       cell.border = HEADER_BORDER;
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      if (col.note) {
+        cell.note = col.note;
+      }
     });
 
     // Data & subtotal rows

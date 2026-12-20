@@ -98,18 +98,43 @@ const REPORTER_HEADER_ALIASES = ['reporter', '보고자', 'creator', '생성자'
 export function getPriorityRank(label: string): number {
   const norm = label.trim().toLowerCase();
   if (!norm || norm === '(미지정)') return 999;
+
+  // 1. Exact match first
   for (const entry of PRIORITY_RANK_TOKENS) {
-    if (entry.tokens.some((t) => norm === t || norm.includes(t))) {
+    if (entry.tokens.some((t) => norm === t)) {
       return entry.rank;
     }
   }
+
+  // 2. Substring match sorted by token length descending (skip 1-char tokens like '상', '중', '하')
+  const allPairs: Array<{ token: string; rank: number }> = [];
+  for (const entry of PRIORITY_RANK_TOKENS) {
+    for (const t of entry.tokens) {
+      if (t.length > 1) {
+        allPairs.push({ token: t, rank: entry.rank });
+      }
+    }
+  }
+  allPairs.sort((a, b) => b.token.length - a.token.length);
+
+  for (const pair of allPairs) {
+    if (norm.includes(pair.token)) {
+      return pair.rank;
+    }
+  }
+
   return 100;
 }
 
 export function isHighPriorityLabel(label: string): boolean {
   const norm = label.trim().toLowerCase();
   if (!norm) return false;
-  return HIGH_PRIORITY_TOKENS.some((t) => norm === t || norm.includes(t));
+
+  if (HIGH_PRIORITY_TOKENS.some((t) => norm === t)) return true;
+  const rank = getPriorityRank(label);
+  if (rank >= 3 && rank !== 100 && rank !== 999) return false;
+
+  return HIGH_PRIORITY_TOKENS.some((t) => t.length > 1 && norm.includes(t));
 }
 
 function dayToUTC(dayStr: string): number {

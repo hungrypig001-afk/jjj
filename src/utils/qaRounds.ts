@@ -48,55 +48,16 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+import { DateOrder } from '../types/jira';
+import { parseDateParts } from './parser';
+
 /**
  * Parses a Jira/Excel date cell into canonical `YYYY-MM-DD` (local calendar date, no TZ shift).
  */
-export function parseDay(raw: string): string | null {
-  if (!raw) return null;
-  const s = String(raw).trim();
-  if (!s) return null;
-
-  // YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD / YYYY년 MM월 DD일
-  let m = s.match(/^(\d{4})[-/.년\s]+(\d{1,2})[-/.월\s]+(\d{1,2})/);
-  if (m) {
-    const y = Number(m[1]);
-    const mo = Number(m[2]);
-    const d = Number(m[3]);
-    if (y >= 1990 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
-      return `${y}-${pad2(mo)}-${pad2(d)}`;
-    }
-  }
-
-  // Jira English export: 04/Jan/26 2:15 PM
-  m = s.match(/^(\d{1,2})[/\s-]+([A-Za-z]{3})[a-z]*[/\s-]+(\d{2,4})/);
-  if (m) {
-    const mo = MONTH_MAP[m[2].toLowerCase()];
-    if (mo) {
-      let y = Number(m[3]);
-      if (y < 100) y += 2000;
-      const d = Number(m[1]);
-      if (d >= 1 && d <= 31) return `${y}-${pad2(mo)}-${pad2(d)}`;
-    }
-  }
-
-  // Excel serial number
-  if (/^\d{5}(\.\d+)?$/.test(s)) {
-    const serial = parseFloat(s);
-    const utcDays = Math.floor(serial - 25569);
-    const dt = new Date(utcDays * 86400 * 1000);
-    if (!isNaN(dt.getTime())) {
-      return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
-    }
-  }
-
-  const dt = new Date(s);
-  if (!isNaN(dt.getTime())) {
-    const y = dt.getFullYear();
-    if (y >= 1990 && y <= 2100) {
-      return `${y}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
-    }
-  }
-  return null;
+export function parseDay(raw: string, dateOrder: DateOrder = 'MDY'): string | null {
+  const parts = parseDateParts(raw, dateOrder);
+  if (!parts || parts.d === null) return null;
+  return `${parts.y}-${pad2(parts.m)}-${pad2(parts.d)}`;
 }
 
 function dayToUTC(dayStr: string): number {

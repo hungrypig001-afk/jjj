@@ -1,6 +1,7 @@
 import {
   AnalysisResult,
   AnalyzedIssue,
+  CATEGORY_META,
   ColumnRole,
   ComboGroup,
   CriteriaState,
@@ -21,7 +22,7 @@ import {
   ServiceRoundBundle,
   WaterfallStepSummary,
 } from '../types/jira';
-import { extractKeyPrefix, normalizeText, normalizeTitleForDup, parseMonth } from './parser';
+import { extractKeyPrefix, normalizeText, normalizeTitleForDup, parseDateParts, parseMonth } from './parser';
 import {
   clusterServiceDatesIntoRounds,
   createDefaultRoundConfig,
@@ -257,6 +258,7 @@ const FIXED_NEGATIONS = [
   'unfixed',
   'not done',
   'undone',
+  'unresolved',
 ];
 
 // Values that Jira exports as an unresolved/blank resolution
@@ -361,7 +363,25 @@ export function suggestStrictVerdict(
   const resIsRecognized =
     resIsEmpty || resIsFalse !== null || resIsFixed || resIsDeferred || resIsAmbiguous;
 
-  const normVals = displayValues.map((v) => (v === EMPTY_VALUE_LABEL ? '' : normalizeText(v)));
+  const normVals = displayValues.map((v, idx) => {
+    if (v === EMPTY_VALUE_LABEL) return '';
+    const nv = normalizeText(v);
+    if (fields[idx] === 'role:resolution' && EMPTY_EQUIV_RES_SET.has(nv)) return '';
+    return nv;
+  });
+
+  if (fields.length === 1 && fields[0] === 'role:resolution' && resIsEmpty) {
+    if (statusIsOpen) {
+      return { verdict: 'pending', needsReview: false };
+    }
+    if (statusVal && !statusIsClosed) {
+      return {
+        verdict: 'review',
+        needsReview: true,
+        reviewReason: `상태(${statusVal})가 진행 중이거나 미확정 상태인데 해결책이 미해결(Unresolved) 상태입니다.`,
+      };
+    }
+  }
   const nonStatusNormVals = fields
     .map((f, idx) => ({ f, nv: normVals[idx] ?? '' }))
     .filter((x) => x.f !== 'role:status')
@@ -542,10 +562,7 @@ function buildComboGroupsForIssues(
     {
       displayValues: string[];
       count: number;
-      verdict: IssueCategory;
-      isAutoSuggested: boolean;
-      needsReview: boolean;
-      reviewReason?: string;
+      issues: AnalyzedIssue[];
       services: Map<string, number>;
       sampleKeys: string[];
       warningKeys: string[];
@@ -556,84 +573,88 @@ function buildComboGroupsForIssues(
     const rawVals = fields.map((f) => getIssueFieldValue(it, f));
     const displayVals = rawVals.map((v) => v.trim() || EMPTY_VALUE_LABEL);
     const sig = buildComboSignature(rawVals);
-    const sug = suggestStrictVerdict(fields, displayVals, it.status, it.resolution);
-
     let entry = map.get(sig);
     if (!entry) {
-      const explicit = verdictMap[sig];
-      let resolvedVerdict: IssueCategory;
-      if (explicit !== undefined) {
-        resolvedVerdict = explicit;
-      } else if (stepKind === 'false') {
-        // In waterfall false step, only auto-mark clear false issues; leave rest as 'pending' (passes to step 2!)
-        resolvedVerdict =
-          sug.verdict === 'duplicate' ||
-          sug.verdict === 'not_bug' ||
-          sug.verdict === 'unreproducible'
-            ? sug.verdict
-            : 'pending';
-      } else if (stepKind === 'valid') {
-        resolvedVerdict = sug.verdict === 'valid' ? 'valid' : sug.verdict === 'pending' ? 'pending' : 'review';
-      } else {
-        resolvedVerdict = sug.verdict;
-      }
       entry = {
         displayValues: displayVals,
         count: 0,
-        verdict: resolvedVerdict,
-        isAutoSuggested: explicit === undefined,
-        needsReview:
-          stepKind === 'false'
-            ? false
-            : explicit === undefined
-              ? sug.needsReview || resolvedVerdict === 'review'
-              : resolvedVerdict === 'review',
-        reviewReason: stepKind === 'false' ? undefined : sug.reviewReason,
+        issues: [],
         services: new Map(),
         sampleKeys: [],
         warningKeys: [],
       };
       map.set(sig, entry);
-    } else if (
-      stepKind !== 'false' &&
-      entry.isAutoSuggested &&
-      sug.needsReview &&
-      !entry.needsReview
-    ) {
-      entry.needsReview = true;
-      entry.reviewReason = sug.reviewReason;
-      if (entry.verdict !== 'review') entry.verdict = 'review';
     }
-
     entry.count++;
+    entry.issues.push(it);
     entry.services.set(it.service, (entry.services.get(it.service) || 0) + 1);
     entry.sampleKeys.push(it.key);
-    if (stepKind !== 'false' && sug.needsReview) {
-      entry.warningKeys.push(it.key);
-    }
   }
 
   return [...map.entries()]
-    .map(([signature, e]) => ({
-      signature,
-      displayValues: e.displayValues,
-      fieldLabels,
-      count: e.count,
-      percent: totalDenominator > 0 ? Math.round((e.count / totalDenominator) * 1000) / 10 : 0,
-      verdict: e.verdict,
-      isAutoSuggested: e.isAutoSuggested,
-      needsReview: e.needsReview,
-      reviewReason: e.reviewReason,
-      servicesBreakdown: [...e.services.entries()]
-        .map(([service, count]) => ({ service, count }))
-        .sort((a, b) => b.count - a.count),
-      sampleKeys: e.sampleKeys,
-      warningKeys: e.warningKeys,
-    }))
-    .sort((a, b) => {
-      // Surface 'review' rows higher slightly or by count
-      return b.count - a.count;
-    });
+    .map(([signature, e]) => {
+      const explicit = verdictMap[signature];
+      const isAuto = explicit === undefined;
+      let verdict: IssueCategory;
+      let needsReview = false;
+      let reviewReason: string | undefined;
+
+      if (explicit !== undefined) {
+        verdict = explicit;
+        needsReview = explicit === 'review';
+      } else {
+        const tally = new Map<IssueCategory, number>();
+        for (const it of e.issues) {
+          const cat = stepKind === 'false'
+            ? (it.category === 'duplicate' || it.category === 'not_bug' || it.category === 'unreproducible' ? it.category : 'pending')
+            : it.category;
+          tally.set(cat, (tally.get(cat) || 0) + 1);
+        }
+
+        if (stepKind === 'false') {
+          let maxCat: IssueCategory = 'pending';
+          let maxN = -1;
+          for (const [c, n] of tally.entries()) {
+            if (n > maxN) {
+              maxN = n;
+              maxCat = c;
+            }
+          }
+          verdict = maxCat;
+          needsReview = false;
+        } else if (tally.size === 1) {
+          const onlyCat = [...tally.keys()][0];
+          verdict = onlyCat;
+          needsReview = onlyCat === 'review';
+        } else {
+          verdict = 'review';
+          needsReview = true;
+          const parts = [...tally.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .map(([c, n]) => `${CATEGORY_META[c]?.shortLabel || c} ${n}건`)
+            .join(', ');
+          reviewReason = `같은 값이어도 상태 등에 따라 판정이 갈립니다 (${parts})`;
+        }
+      }
+
+      return {
+        signature,
+        displayValues: e.displayValues,
+        fieldLabels,
+        count: e.count,
+        percent: totalDenominator > 0 ? Math.round((e.count / totalDenominator) * 1000) / 10 : 0,
+        verdict,
+        isAutoSuggested: isAuto,
+        needsReview,
+        reviewReason,
+        servicesBreakdown: [...e.services.entries()]
+          .map(([service, count]) => ({ service, count }))
+          .sort((a, b) => b.count - a.count),
+        sampleKeys: e.sampleKeys,
+        warningKeys: e.issues.filter(it => it.needsReviewFlag).map(it => it.key),
+      };
+    })
+    .sort((a, b) => b.count - a.count);
 }
 
 function createEmptyMetric(service: string, servicePrefix: string, month?: string) {
@@ -653,6 +674,7 @@ function createEmptyMetric(service: string, servicePrefix: string, month?: strin
     review: 0,
     pending: 0,
     validRate: 0,
+    decidedValidRate: 0,
     falseRate: 0,
   };
 }
@@ -666,11 +688,14 @@ function finalizeRates<
     unreproducible: number;
     falseTotal: number;
     validRate: number;
+    decidedValidRate: number;
     falseRate: number;
   },
 >(m: T): T {
   m.falseTotal = m.duplicate + m.not_bug + m.unreproducible;
   m.validRate = m.total > 0 ? Math.round((m.valid / m.total) * 1000) / 10 : 0;
+  const decided = m.valid + m.falseTotal;
+  m.decidedValidRate = decided > 0 ? Math.round((m.valid / decided) * 1000) / 10 : 0;
   m.falseRate = m.total > 0 ? Math.round((m.falseTotal / m.total) * 1000) / 10 : 0;
   return m;
 }
@@ -1176,6 +1201,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
         review: 0,
         pending: 0,
         validRate: 0,
+        decidedValidRate: 0,
         falseRate: 0,
         datePoints: r.datePoints,
         isUnassigned: r.isUnassigned,
@@ -1520,6 +1546,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
       review: 0,
       pending: 0,
       validRate: 0,
+      decidedValidRate: 0,
       falseRate: 0,
     })
   );
@@ -1586,7 +1613,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
   const total = issues.length;
   const falseTotal = duplicate + not_bug + unreproducible;
   const decidedTotal = valid + falseTotal;
-  const closedTotal = decidedTotal + review;
+  const nonPendingTotal = total - pending;
 
   const monthlyMetrics = [...monthlyMap.values()].map(finalizeRates);
   const serviceMetrics = [...serviceMap.values()].map(finalizeRates);
@@ -1637,7 +1664,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
       unreproducible,
       review,
       pending,
-      closedTotal,
+      nonPendingTotal,
       roundTotal: roundMetrics.length,
       validRate: total > 0 ? Math.round((valid / total) * 1000) / 10 : 0,
       falseRate: total > 0 ? Math.round((falseTotal / total) * 1000) / 10 : 0,
