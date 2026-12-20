@@ -14,6 +14,7 @@ import {
 import {
   ColumnRole,
   DatasetConfig,
+  DateOrder,
   ParsedDataset,
   PrefixInfo,
   ROLE_META,
@@ -115,6 +116,7 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
         delimiter: 'auto',
         headerRow: 0,
         mapping: {},
+        dateOrder: 'MDY',
       },
     ]);
     setSelectedId(newId);
@@ -149,6 +151,7 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
         headerRow,
         mapping,
         sourceFileName: f.name,
+        dateOrder: 'MDY',
       });
     }
     const existing = datasets.filter((d) => d.rawText.trim().length > 0);
@@ -264,7 +267,7 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 whitespace-nowrap"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" />
-                6개 서비스 샘플 넣기
+                임의 샘플 넣기
               </button>
               <input
                 ref={fileInputRef}
@@ -319,7 +322,25 @@ export const StepInputView: React.FC<StepInputViewProps> = ({
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>입력한 데이터는 서버로 전송되지 않고 현재 브라우저 안에서만 계산됩니다.</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+                <span>날짜 순서</span>
+                <select
+                  aria-label="날짜 순서"
+                  value={activeConfig.dateOrder || 'MDY'}
+                  onChange={(e) =>
+                    updateDataset(activeConfig.id, {
+                      dateOrder: e.target.value as DateOrder,
+                    })
+                  }
+                  className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-medium text-slate-800 dark:text-slate-200"
+                >
+                  <option value="MDY">월/일/연 (MM/DD/YYYY)</option>
+                  <option value="DMY">일/월/연 (DD/MM/YYYY)</option>
+                </select>
+              </label>
+              <span className="hidden sm:inline">입력한 데이터는 서버로 전송되지 않고 현재 브라우저 안에서만 계산됩니다.</span>
+            </div>
             <button
               type="button"
               onClick={() => setShowMore((v) => !v)}

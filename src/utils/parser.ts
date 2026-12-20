@@ -488,6 +488,7 @@ export function parseDatasetConfig(cfg: DatasetConfig): ParsedDataset {
       mapping: cfg.mapping,
       dataRowCount: 0,
       sourceFileName: cfg.sourceFileName,
+      dateOrder: cfg.dateOrder,
     };
   }
 
@@ -511,6 +512,7 @@ export function parseDatasetConfig(cfg: DatasetConfig): ParsedDataset {
     mapping: cfg.mapping,
     dataRowCount: dataRows.length,
     sourceFileName: cfg.sourceFileName,
+    dateOrder: cfg.dateOrder,
   };
 }
 
@@ -621,6 +623,16 @@ export function parseDateParts(raw: string, dateOrder: DateOrder = 'MDY'): Parse
     }
   }
 
+  m = s.match(/^([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+(\d{4})(?:\s|$)/);
+  if (m) {
+    const monNum = MONTH_MAP[m[1].toLowerCase()];
+    const day = Number(m[2]);
+    const y = Number(m[3]);
+    if (monNum && isValidCalendarDate(y, Number(monNum), day)) {
+      return { y, m: Number(monNum), d: day };
+    }
+  }
+
   m = s.match(/^(\d{1,2})[/\s.-]+(\d{1,2})월[/\s.-]+(\d{2,4})/);
   if (m) {
     const day = Number(m[1]);
@@ -697,9 +709,12 @@ export function parseDateParts(raw: string, dateOrder: DateOrder = 'MDY'): Parse
       d = p3;
     } else {
       y = p3 < 100 ? p3 + 2000 : p3;
+      const twoDigitYearAmbiguous =
+        m[1].length <= 2 && m[3].length <= 2 && p1 <= 31 && p2 <= 12 && p3 <= 31;
       if (p1 > 12 && p2 <= 12) {
         d = p1;
         mo = p2;
+        if (twoDigitYearAmbiguous) wasAmbiguous = true;
       } else if (p2 > 12 && p1 <= 12) {
         mo = p1;
         d = p2;

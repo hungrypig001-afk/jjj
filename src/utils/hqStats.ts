@@ -25,6 +25,7 @@ export interface DimensionRow {
   pending: number;
   highCount: number;
   validRate: number;
+  decidedValidRate: number;
   falseRate: number;
   shareOfTotal: number;
   avgLeadDays: number | null;
@@ -38,6 +39,7 @@ export interface ServiceDimensionGroup {
   valid: number;
   falseTotal: number;
   validRate: number;
+  decidedValidRate: number;
   avgLeadDays: number | null;
   rows: DimensionRow[];
 }
@@ -147,8 +149,9 @@ function dayToUTC(dayStr: string): number {
  * Returns null if either date is missing/invalid or Resolved < Created.
  */
 export function computeLeadTimeDays(issue: AnalyzedIssue): number | null {
-  const start = parseDay(issue.createdRaw);
-  const end = parseDay(issue.resolvedRaw);
+  const dateOrder = issue.dateOrder || 'MDY';
+  const start = parseDay(issue.createdRaw, dateOrder);
+  const end = parseDay(issue.resolvedRaw, dateOrder);
   if (!start || !end) return null;
   const diff = Math.round((dayToUTC(end) - dayToUTC(start)) / 86400000);
   if (!Number.isFinite(diff) || diff < 0 || diff > 3650) return null;
@@ -394,6 +397,8 @@ function aggregateRows(
       pending: acc.pending,
       highCount: acc.highCount,
       validRate: acc.total > 0 ? round1((acc.valid / acc.total) * 100) : 0,
+      decidedValidRate:
+        acc.valid + falseTotal > 0 ? round1((acc.valid / (acc.valid + falseTotal)) * 100) : 0,
       falseRate: acc.total > 0 ? round1((falseTotal / acc.total) * 100) : 0,
       shareOfTotal: totalWeight > 0 ? round1((acc.total / totalWeight) * 100) : 0,
       avgLeadDays: acc.leadCount > 0 ? round1(acc.leadSum / acc.leadCount) : null,
@@ -452,6 +457,8 @@ export function buildDimensionStats(
         valid,
         falseTotal,
         validRate: round1((valid / slice.length) * 100),
+        decidedValidRate:
+          valid + falseTotal > 0 ? round1((valid / (valid + falseTotal)) * 100) : 0,
         avgLeadDays:
           leads.length > 0
             ? round1(leads.reduce((a, b) => a + b, 0) / leads.length)
@@ -474,6 +481,7 @@ export interface ServiceOperationalRow {
   review: number;
   pending: number;
   validRate: number;
+  decidedValidRate: number;
   highValid: number;
   highOpen: number;
   avgLeadDays: number | null;
@@ -516,6 +524,8 @@ export function buildServiceOperationalRows(
         review,
         pending,
         validRate: total > 0 ? round1((valid / total) * 100) : 0,
+        decidedValidRate:
+          valid + falseTotal > 0 ? round1((valid / (valid + falseTotal)) * 100) : 0,
         highValid,
         highOpen,
         avgLeadDays:

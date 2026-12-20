@@ -2,32 +2,32 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Plus Jakarta Sans", "IBM Plex Sans KR", system-ui, sans-serif;
-  --font-sans: "IBM Plex Sans KR", "Plus Jakarta Sans", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, -apple-system, sans-serif;
+  --font-sans: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", "Pretendard Variable", Pretendard, ui-monospace, "SF Mono", Menlo, monospace;
 }
 
 @layer base {
   :root {
     color-scheme: light;
-    --surface-canvas: #f4f5f7;
+    --surface-canvas: #f5f6f8;
     --surface-panel: #ffffff;
     --surface-subtle: #f8f9fb;
-    --border-hairline: #e4e7ec;
-    --ink-primary: #101828;
-    --ink-secondary: #475467;
-    --ink-muted: #667085;
+    --border-hairline: #e5e7eb;
+    --ink-primary: #111827;
+    --ink-secondary: #4b5563;
+    --ink-muted: #6b7280;
   }
 
   .dark {
     color-scheme: dark;
-    --surface-canvas: #0b0e14;
-    --surface-panel: #121721;
-    --surface-subtle: #181f2c;
-    --border-hairline: #232c3d;
-    --ink-primary: #f2f4f7;
-    --ink-secondary: #cbd5e1;
-    --ink-muted: #94a3b8;
+    --surface-canvas: #0f1217;
+    --surface-panel: #151921;
+    --surface-subtle: #1b202b;
+    --border-hairline: #272e3c;
+    --ink-primary: #eceff4;
+    --ink-secondary: #c5ccd8;
+    --ink-muted: #8f99a8;
   }
 
   html,
@@ -35,8 +35,14 @@
     background-color: var(--surface-canvas);
     color: var(--ink-primary);
     font-family: var(--font-sans);
+    font-feature-settings: "tnum" 1, "ss01" 1;
+    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
   }
 
   * {
@@ -46,20 +52,22 @@
   select,
   select option {
     background-color: #ffffff;
-    color: #101828;
+    color: #111827;
     color-scheme: light;
   }
 
   .dark select,
   .dark select option {
-    background-color: #121721;
-    color: #f2f4f7;
+    background-color: #151921;
+    color: #eceff4;
     color-scheme: dark;
   }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+.tabular-nums,
+.font-mono {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

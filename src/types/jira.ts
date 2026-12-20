@@ -58,6 +58,7 @@ export interface ParsedDataset {
   mapping: Partial<Record<ColumnRole, number>>;
   dataRowCount: number;
   sourceFileName?: string;
+  dateOrder?: DateOrder;
 }
 
 export interface ColumnProfile {
@@ -154,6 +155,7 @@ export interface AnalyzedIssue {
   updatedRaw: string;
   resolvedRaw: string;
   dateUsedRaw: string;
+  dateOrder?: DateOrder;
   day: string; // YYYY-MM-DD
   month: string; // YYYY-MM
   roundId: string;
@@ -368,11 +370,11 @@ export const CATEGORY_META: Record<IssueCategory, CategoryMeta> = {
     label: '진성 이슈',
     shortLabel: '진성',
     group: 'valid',
-    color: '#059669',
-    darkColor: '#34d399',
-    bgClass: 'bg-emerald-500/10',
-    textClass: 'text-emerald-700 dark:text-emerald-300',
-    borderClass: 'border-emerald-500/25',
+    color: '#2f856d',
+    darkColor: '#4fa88d',
+    bgClass: 'bg-[#2f856d]/10',
+    textClass: 'text-[#246956] dark:text-[#7ac0a9]',
+    borderClass: 'border-[#2f856d]/25',
     description: '종료 + 해결됨이 명확히 확인된 실제 결함',
   },
   duplicate: {
@@ -380,11 +382,11 @@ export const CATEGORY_META: Record<IssueCategory, CategoryMeta> = {
     label: '가성 · 중복',
     shortLabel: '중복',
     group: 'false',
-    color: '#d97706',
-    darkColor: '#fbbf24',
-    bgClass: 'bg-amber-500/10',
-    textClass: 'text-amber-700 dark:text-amber-300',
-    borderClass: 'border-amber-500/25',
+    color: '#b07b3a',
+    darkColor: '#c49a5c',
+    bgClass: 'bg-[#b07b3a]/10',
+    textClass: 'text-[#875c28] dark:text-[#d4b078]',
+    borderClass: 'border-[#b07b3a]/25',
     description: '기존 이슈와 중복 등록된 건',
   },
   not_bug: {
@@ -392,11 +394,11 @@ export const CATEGORY_META: Record<IssueCategory, CategoryMeta> = {
     label: '가성 · 이슈아님',
     shortLabel: '이슈아님',
     group: 'false',
-    color: '#e11d48',
-    darkColor: '#fb7185',
-    bgClass: 'bg-rose-500/10',
-    textClass: 'text-rose-700 dark:text-rose-300',
-    borderClass: 'border-rose-500/25',
+    color: '#b84a5e',
+    darkColor: '#c96e7d',
+    bgClass: 'bg-[#b84a5e]/10',
+    textClass: 'text-[#923848] dark:text-[#d88d99]',
+    borderClass: 'border-[#b84a5e]/25',
     description: '정상동작, 오탐, 단순문의, 설계사양 등 비결함 건',
   },
   unreproducible: {
@@ -404,11 +406,11 @@ export const CATEGORY_META: Record<IssueCategory, CategoryMeta> = {
     label: '가성 · 재현불가',
     shortLabel: '재현불가',
     group: 'false',
-    color: '#7c3aed',
-    darkColor: '#a78bfa',
-    bgClass: 'bg-violet-500/10',
-    textClass: 'text-violet-700 dark:text-violet-300',
-    borderClass: 'border-violet-500/25',
+    color: '#6e639e',
+    darkColor: '#9187b8',
+    bgClass: 'bg-[#6e639e]/10',
+    textClass: 'text-[#554c7c] dark:text-[#aca3cb]',
+    borderClass: 'border-[#6e639e]/25',
     description: '재현불가, 정보부족, 미확인 종결 건',
   },
   review: {
@@ -416,11 +418,11 @@ export const CATEGORY_META: Record<IssueCategory, CategoryMeta> = {
     label: '확인 필요',
     shortLabel: '확인 필요',
     group: 'review',
-    color: '#ea580c',
-    darkColor: '#fb923c',
-    bgClass: 'bg-orange-500/12',
-    textClass: 'text-orange-700 dark:text-orange-300',
-    borderClass: 'border-orange-500/30',
+    color: '#b86b3a',
+    darkColor: '#c9885c',
+    bgClass: 'bg-[#b86b3a]/10',
+    textClass: 'text-[#8c4f27] dark:text-[#d69f78]',
+    borderClass: 'border-[#b86b3a]/25',
     description: '단순 Closed, 미종료+해결책, 낯선 값 등 수동 판단이 필요한 건',
   },
   pending: {
@@ -429,10 +431,10 @@ export const CATEGORY_META: Record<IssueCategory, CategoryMeta> = {
     shortLabel: '오픈이슈',
     group: 'pending',
     color: '#64748b',
-    darkColor: '#94a3b8',
+    darkColor: '#8b97a8',
     bgClass: 'bg-slate-500/10',
     textClass: 'text-slate-600 dark:text-slate-400',
-    borderClass: 'border-slate-500/25',
+    borderClass: 'border-slate-500/20',
     description: '아직 처리 중인 Open / In Progress 등 미종료 건',
   },
 };

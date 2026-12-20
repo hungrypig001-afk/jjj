@@ -7,6 +7,7 @@ import {
   CriteriaState,
   DataWarning,
   DateBasis,
+  DateOrder,
   FieldOption,
   IssueCategory,
   MonthlyMetric,
@@ -821,7 +822,7 @@ function classifyIssueWithCriteria(
       const fallbackCat = s1.cat === 'pending' ? 'pending' : 'review';
       return {
         category: fallbackCat,
-        trace: s1.trace ? `1단계 ${s1.trace}` : `${isOverride ? '별도' : '공통'} 기준 미지정`,
+        trace: s1.trace ? `2단계 ${s1.trace}` : `${isOverride ? '별도' : '공통'} 기준 미지정`,
         needsReview: fallbackCat === 'review',
         reviewReason: s1.reviewReason || '1·2단계 모두에서 확정되지 않았습니다.',
       };
@@ -870,14 +871,21 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
   const warnings: DataWarning[] = [];
   const allIssuesUnfiltered: AnalyzedIssue[] = [];
   const seenIntra = new Set<string>();
+  const seenServiceKey = new Map<string, { datasetId: string; fileLabel: string; rowNum: number }>();
   const keyToServices = new Map<string, Set<string>>();
   const prefixCountMap = new Map<string, number>();
+  const MULTI_VALUE_ROLES = new Set<ColumnRole>(['labels', 'component', 'linkedIssues']);
 
   // 1. Parse rows first (without final classification yet)
   for (const ds of datasets) {
     if (!ds.rows.length) continue;
     const dsLabel = ds.serviceName.trim() || '통합 데이터';
+    const dsFileLabel = ds.sourceFileName?.trim() || dsLabel;
+    const dsDateOrder: DateOrder = ds.dateOrder || 'MDY';
+    const orderLabel = dsDateOrder === 'DMY' ? '일/월' : '월/일';
     const map = ds.mapping;
+    let ambiguousCount = 0;
+    let mixedOrderCount = 0;
 
     if (map.key === undefined) {
       warnings.push({
@@ -890,7 +898,35 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
       continue;
     }
 
+    const multiRoleIndices: Partial<Record<ColumnRole, number[]>> = {};
+    for (const role of MULTI_VALUE_ROLES) {
+      const idx = map[role];
+      if (idx === undefined) continue;
+      const targetHeader = normalizeText(ds.headers[idx] || '');
+      const indices: number[] = [];
+      ds.headers.forEach((h, i) => {
+        if (normalizeText(h) === targetHeader) indices.push(i);
+      });
+      if (!indices.includes(idx)) indices.unshift(idx);
+      multiRoleIndices[role] = indices;
+    }
+
     const pick = (row: string[], role: ColumnRole) => {
+      if (MULTI_VALUE_ROLES.has(role)) {
+        const indices = multiRoleIndices[role];
+        if (!indices || indices.length === 0) return '';
+        const seenVals = new Set<string>();
+        const out: string[] = [];
+        for (const i of indices) {
+          const val = (row[i] ?? '').trim();
+          if (!val) continue;
+          const nv = normalizeText(val);
+          if (seenVals.has(nv)) continue;
+          seenVals.add(nv);
+          out.push(val);
+        }
+        return out.join(', ');
+      }
       const idx = map[role];
       if (idx === undefined) return '';
       return (row[idx] ?? '').trim();
@@ -913,8 +949,6 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
       }
 
       const prefix = extractKeyPrefix(key);
-      prefixCountMap.set(prefix, (prefixCountMap.get(prefix) || 0) + 1);
-
       const serviceName =
         serviceGroupMode === 'key_prefix'
           ? prefixNames[prefix]?.trim() || prefix
@@ -933,7 +967,25 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
         });
         return;
       }
+
+      const dedupKey = `${serviceName}::${key}`;
+      const prevLoaded = seenServiceKey.get(dedupKey);
+      if (prevLoaded) {
+        warnings.push({
+          id: `warn-dup-file-${ds.id}-${rowNum}-${key}`,
+          severity: 'warning',
+          type: 'duplicate_key_cross',
+          service: serviceName,
+          key,
+          rowNumber: rowNum,
+          message: `${dsFileLabel} ${rowNum}행: 동일 이슈 Key(${key})가 이전 파일(${prevLoaded.fileLabel} ${prevLoaded.rowNum}행)과 중복되어 건너뛰었습니다.`,
+        });
+        return;
+      }
+
       seenIntra.add(uid);
+      seenServiceKey.set(dedupKey, { datasetId: ds.id, fileLabel: dsFileLabel, rowNum });
+      prefixCountMap.set(prefix, (prefixCountMap.get(prefix) || 0) + 1);
 
       if (!keyToServices.has(key)) keyToServices.set(key, new Set());
       keyToServices.get(key)!.add(serviceName);
@@ -947,8 +999,14 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
       else if (dateBasis === 'updated') dateUsedRaw = updatedRaw || createdRaw;
       else dateUsedRaw = createdRaw || updatedRaw || resolvedRaw;
 
-      const day = parseDay(dateUsedRaw) || '';
-      const month = day ? day.slice(0, 7) : parseMonth(dateUsedRaw) || '';
+      const parts = parseDateParts(dateUsedRaw, dsDateOrder);
+      if (parts?.wasAmbiguous) ambiguousCount++;
+      if (parts?.swappedFromOrder) mixedOrderCount++;
+      const month = parts ? `${parts.y}-${String(parts.m).padStart(2, '0')}` : '';
+      const day =
+        parts && parts.d !== null
+          ? `${parts.y}-${String(parts.m).padStart(2, '0')}-${String(parts.d).padStart(2, '0')}`
+          : '';
       if (!month) {
         warnings.push({
           id: `warn-date-${ds.id}-${key}`,
@@ -962,8 +1020,24 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
       }
 
       const rawRow: Record<string, string> = {};
+      const rawRowSeen: Record<string, Set<string>> = {};
       ds.headers.forEach((h, i) => {
-        rawRow[h] = (row[i] ?? '').trim();
+        const val = (row[i] ?? '').trim();
+        if (!val) {
+          if (!(h in rawRow)) rawRow[h] = '';
+          return;
+        }
+        if (!rawRowSeen[h]) {
+          rawRowSeen[h] = new Set<string>();
+          rawRow[h] = val;
+          rawRowSeen[h].add(normalizeText(val));
+        } else {
+          const nv = normalizeText(val);
+          if (!rawRowSeen[h].has(nv)) {
+            rawRowSeen[h].add(nv);
+            rawRow[h] = rawRow[h] ? `${rawRow[h]}, ${val}` : val;
+          }
+        }
       });
 
       allIssuesUnfiltered.push({
@@ -984,6 +1058,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
         updatedRaw,
         resolvedRaw,
         dateUsedRaw,
+        dateOrder: dsDateOrder,
         day,
         month,
         roundId: '',
@@ -998,6 +1073,25 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
         rawRow,
       });
     });
+
+    if (ambiguousCount > 0) {
+      warnings.push({
+        id: `warn-ambig-date-${ds.id}`,
+        severity: 'warning',
+        type: 'ambiguous_date',
+        service: dsLabel,
+        message: `${dsFileLabel}: 모호한 날짜 ${ambiguousCount}건을 ${orderLabel} 순서로 해석했습니다.`,
+      });
+    }
+    if (mixedOrderCount > 0) {
+      warnings.push({
+        id: `warn-mixed-date-${ds.id}`,
+        severity: 'warning',
+        type: 'mixed_date_order',
+        service: dsLabel,
+        message: `${dsFileLabel}: 선택한 ${orderLabel} 순서와 반대 순서로만 해석 가능한 날짜 ${mixedOrderCount}건이 섞여 있어 자동으로 보정했습니다.`,
+      });
+    }
   }
 
   // Build available field options with REAL fill % and unique count
@@ -1316,6 +1410,9 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
       const vFields = criteria.validFields.filter((f) => availableFieldSet.has(f));
       const totalN = targetIssues.length;
 
+      const isFalseCat = (c: IssueCategory) =>
+        c === 'duplicate' || c === 'not_bug' || c === 'unreproducible';
+
       if (criteria.waterfallOrder === 'false_first') {
         const g1 = buildComboGroupsForIssues(
           targetIssues,
@@ -1324,21 +1421,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           totalN,
           'false'
         );
-        const falseHitSigs = new Set(
-          g1
-            .filter(
-              (g) =>
-                g.verdict === 'duplicate' ||
-                g.verdict === 'not_bug' ||
-                g.verdict === 'unreproducible'
-            )
-            .map((g) => g.signature)
-        );
-        const remaining = targetIssues.filter((it) => {
-          if (!fFields.length) return true;
-          const sig = buildComboSignature(fFields.map((f) => getIssueFieldValue(it, f)));
-          return !falseHitSigs.has(sig);
-        });
+        const remaining = targetIssues.filter((it) => !it.decisionTrace.startsWith('1단계 '));
         const g2 = buildComboGroupsForIssues(
           remaining,
           vFields,
@@ -1362,7 +1445,9 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           fields: vFields,
           fieldLabels: vFields.map(getFieldLabel),
           inputCount: remaining.length,
-          decidedCount: remaining.filter((it) => it.category === 'valid').length,
+          decidedCount: remaining.filter(
+            (it) => it.category === 'valid' || isFalseCat(it.category)
+          ).length,
           remainingCount: remaining.filter((it) => it.category === 'review' || it.category === 'pending').length,
           groups: g2,
         };
@@ -1380,14 +1465,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           totalN,
           'valid'
         );
-        const validHitSigs = new Set(
-          g1.filter((g) => g.verdict === 'valid').map((g) => g.signature)
-        );
-        const remaining = targetIssues.filter((it) => {
-          if (!vFields.length) return true;
-          const sig = buildComboSignature(vFields.map((f) => getIssueFieldValue(it, f)));
-          return !validHitSigs.has(sig);
-        });
+        const remaining = targetIssues.filter((it) => !it.decisionTrace.startsWith('1단계 '));
         const g2 = buildComboGroupsForIssues(
           remaining,
           fFields,
@@ -1411,14 +1489,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           fields: fFields,
           fieldLabels: fFields.map(getFieldLabel),
           inputCount: remaining.length,
-          decidedCount: g2
-            .filter(
-              (g) =>
-                g.verdict === 'duplicate' ||
-                g.verdict === 'not_bug' ||
-                g.verdict === 'unreproducible'
-            )
-            .reduce((s, g) => s + g.count, 0),
+          decidedCount: remaining.filter((it) => isFalseCat(it.category)).length,
           remainingCount: remaining.filter((it) => it.category === 'review' || it.category === 'pending').length,
           groups: g2,
         };

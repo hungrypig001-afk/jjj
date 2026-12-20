@@ -3,6 +3,7 @@ import {
   AnalyzedIssue,
   CATEGORY_META,
   getIssueKeyUrl,
+  JIRA_ISSUE_BASE_URL,
   MonthlyMetric,
   RoundMetric,
   ServiceMonthMetric,
@@ -243,11 +244,37 @@ function buildSummaryStatColumns(): XlsxColumnDef[] {
     { header: '중복', role: 'false', numFmt: 'int', minWidth: 9 },
     { header: '이슈아님', role: 'false', numFmt: 'int', minWidth: 10 },
     { header: '재현불가', role: 'false', numFmt: 'int', minWidth: 10 },
-    { header: '가성 합계', role: 'false', numFmt: 'int', bodyHighlight: 'falseSum', minWidth: 11 },
+    {
+      header: '가성 합계',
+      role: 'false',
+      numFmt: 'int',
+      bodyHighlight: 'falseSum',
+      minWidth: 11,
+      note: '가성 합계 = 중복 + 이슈아님 + 재현불가',
+    },
     { header: '확인 필요', role: 'review', numFmt: 'int', minWidth: 10 },
     { header: '오픈이슈', role: 'pending', numFmt: 'int', minWidth: 10 },
-    { header: '진성률', role: 'validRate', numFmt: 'pct', minWidth: 10 },
-    { header: '가성률', role: 'falseRate', numFmt: 'pct', minWidth: 10 },
+    {
+      header: '진성률(전체 대비)',
+      role: 'validRate',
+      numFmt: 'pct',
+      minWidth: 16,
+      note: '전체 대비 = 진성 ÷ 전체 (오픈이슈·확인 필요 포함)',
+    },
+    {
+      header: '진성률(확정 건 기준)',
+      role: 'validRate',
+      numFmt: 'pct',
+      minWidth: 18,
+      note: '확정 건 기준 = 진성 ÷ (진성+가성). 오픈이슈와 확인 필요는 확정 건에서 제외.',
+    },
+    {
+      header: '가성률(전체 대비)',
+      role: 'falseRate',
+      numFmt: 'pct',
+      minWidth: 16,
+      note: '전체 대비 = 가성 ÷ 전체 (오픈이슈·확인 필요 포함)',
+    },
   ];
 }
 
@@ -263,6 +290,8 @@ function buildSummaryStatCells(
   const cFalseSum = colLetter(totalColIdx + 5);
 
   const validRatio = item.total > 0 ? item.valid / item.total : 0;
+  const decidedTotal = item.valid + item.falseTotal;
+  const decidedValidRatio = decidedTotal > 0 ? item.valid / decidedTotal : 0;
   const falseRatio = item.total > 0 ? item.falseTotal / item.total : 0;
 
   return [
@@ -286,6 +315,12 @@ function buildSummaryStatCells(
       highlight: 'validRate',
     },
     {
+      formula: `IF((${cValid}${excelRow}+${cFalseSum}${excelRow})>0,${cValid}${excelRow}/(${cValid}${excelRow}+${cFalseSum}${excelRow}),0)`,
+      value: decidedValidRatio,
+      kind: 'pct',
+      highlight: 'validRate',
+    },
+    {
       formula: `IF(${cTotal}${excelRow}>0,${cFalseSum}${excelRow}/${cTotal}${excelRow},0)`,
       value: falseRatio,
       kind: 'pct',
@@ -302,7 +337,7 @@ function buildSummaryRangeTotalCells(
   targetRow: number
 ): XlsxCellInput[] {
   if (items.length === 0 || endRow < startRow) {
-    return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   }
   const cTotal = colLetter(totalColIdx);
   const cValid = colLetter(totalColIdx + 1);
@@ -349,6 +384,12 @@ function buildSummaryRangeTotalCells(
       highlight: 'validRate',
     },
     {
+      formula: `IF((${cValid}${targetRow}+${cFalseSum}${targetRow})>0,${cValid}${targetRow}/(${cValid}${targetRow}+${cFalseSum}${targetRow}),0)`,
+      value: s.valid + s.falseTotal > 0 ? s.valid / (s.valid + s.falseTotal) : 0,
+      kind: 'pct',
+      highlight: 'validRate',
+    },
+    {
       formula: `IF(${cTotal}${targetRow}>0,${cFalseSum}${targetRow}/${cTotal}${targetRow},0)`,
       value: s.total > 0 ? s.falseTotal / s.total : 0,
       kind: 'pct',
@@ -364,7 +405,7 @@ function buildSummaryDisjointTotalCells(
   targetRow: number
 ): XlsxCellInput[] {
   if (items.length === 0 || subtotalRowNums.length === 0) {
-    return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   }
   const cTotal = colLetter(totalColIdx);
   const cValid = colLetter(totalColIdx + 1);
@@ -403,6 +444,12 @@ function buildSummaryDisjointTotalCells(
     {
       formula: `IF(${cTotal}${targetRow}>0,${cValid}${targetRow}/${cTotal}${targetRow},0)`,
       value: s.total > 0 ? s.valid / s.total : 0,
+      kind: 'pct',
+      highlight: 'validRate',
+    },
+    {
+      formula: `IF((${cValid}${targetRow}+${cFalseSum}${targetRow})>0,${cValid}${targetRow}/(${cValid}${targetRow}+${cFalseSum}${targetRow}),0)`,
+      value: s.valid + s.falseTotal > 0 ? s.valid / (s.valid + s.falseTotal) : 0,
       kind: 'pct',
       highlight: 'validRate',
     },
@@ -744,8 +791,9 @@ export function downloadRoundSummaryCSV(result: AnalysisResult, scopeService?: s
       '가성 합계',
       '확인 필요',
       '오픈이슈',
-      '진성률(%)',
-      '가성률(%)',
+      '진성률(전체 대비)(%)',
+      '진성률(확정 건 기준)(%)',
+      '가성률(전체 대비)(%)',
       '적용 기준',
     ],
   ];
@@ -765,6 +813,7 @@ export function downloadRoundSummaryCSV(result: AnalysisResult, scopeService?: s
       r.review,
       r.pending,
       `=IF(E${rowNum}>0,ROUND(F${rowNum}/E${rowNum}*100,1),0)`,
+      `=IF((F${rowNum}+J${rowNum})>0,ROUND(F${rowNum}/(F${rowNum}+J${rowNum})*100,1),0)`,
       `=IF(E${rowNum}>0,ROUND(J${rowNum}/E${rowNum}*100,1),0)`,
       r.criteriaLabel,
     ]);
@@ -791,8 +840,9 @@ export function downloadSummaryCSV(result: AnalysisResult, scopeService?: string
       '가성 합계',
       '확인 필요',
       '오픈이슈',
-      '진성률(%)',
-      '가성률(%)',
+      '진성률(전체 대비)(%)',
+      '진성률(확정 건 기준)(%)',
+      '가성률(전체 대비)(%)',
     ],
   ];
   groupedMonths.forEach((m, idx) => {
@@ -809,6 +859,7 @@ export function downloadSummaryCSV(result: AnalysisResult, scopeService?: string
       m.review,
       m.pending,
       `=IF(C${rowNum}>0,ROUND(D${rowNum}/C${rowNum}*100,1),0)`,
+      `=IF((D${rowNum}+H${rowNum})>0,ROUND(D${rowNum}/(D${rowNum}+H${rowNum})*100,1),0)`,
       `=IF(C${rowNum}>0,ROUND(H${rowNum}/C${rowNum}*100,1),0)`,
     ]);
   });
@@ -833,8 +884,9 @@ export function downloadServiceTotalsCSV(result: AnalysisResult, scopeService?: 
       '가성 합계',
       '확인 필요',
       '오픈이슈',
-      '진성률(%)',
-      '가성률(%)',
+      '진성률(전체 대비)(%)',
+      '진성률(확정 건 기준)(%)',
+      '가성률(전체 대비)(%)',
       '적용 기준',
     ],
   ];
@@ -852,6 +904,7 @@ export function downloadServiceTotalsCSV(result: AnalysisResult, scopeService?: 
       m.review,
       m.pending,
       `=IF(C${rowNum}>0,ROUND(D${rowNum}/C${rowNum}*100,1),0)`,
+      `=IF((D${rowNum}+H${rowNum})>0,ROUND(D${rowNum}/(D${rowNum}+H${rowNum})*100,1),0)`,
       `=IF(C${rowNum}>0,ROUND(H${rowNum}/C${rowNum}*100,1),0)`,
       m.criteriaLabel,
     ]);
@@ -928,10 +981,13 @@ export function buildMarkdownReport(
   lines.push(`### QA 분석 리포트 (${fromMonth} ~ ${toMonth}${scopeLabel})`);
   lines.push('');
   lines.push(
-    `- 요약: **${result.services.length}개 서비스 · 총 ${t.roundTotal}개 QA 차수** | 전체 **${t.total.toLocaleString()}건** | 진성 이슈 **${t.valid.toLocaleString()}건 (${t.validRate}%)** | 가성 이슈 **${t.falseTotal.toLocaleString()}건 (${t.falseRate}%)** | 확인 필요 **${t.review}건** | 오픈이슈 **${t.pending}건**`
+    `- 요약: **${result.services.length}개 서비스 · 총 ${t.roundTotal}개 QA 차수** | 전체 **${t.total.toLocaleString()}건** | 진성 이슈 **${t.valid.toLocaleString()}건 (전체 대비 ${t.validRate}% · 확정 건 기준 ${t.decidedValidRate}%)** | 가성 이슈 **${t.falseTotal.toLocaleString()}건 (전체 대비 ${t.falseRate}%)** | 확인 필요 **${t.review}건** | 오픈이슈 **${t.pending}건**`
   );
   lines.push(
     `- 가성 세부: 중복 ${t.duplicate}건 · 이슈아님 ${t.not_bug}건 · 재현불가 ${t.unreproducible}건`
+  );
+  lines.push(
+    `- 비율 기준: 전체 대비 = 진성(또는 가성) ÷ 전체 | 확정 건 기준 = 진성 ÷ (진성+가성, 오픈이슈·확인 필요 제외)`
   );
   const extraBits: string[] = [];
   if (hq.hasPriorityData) {
@@ -955,22 +1011,22 @@ export function buildMarkdownReport(
   }
   lines.push('');
   lines.push('#### 1. 서비스별 집계');
-  lines.push('| 서비스 | 차수 | 전체 | 진성 이슈 | 중복 | 이슈아님 | 재현불가 | 가성 합계 | 확인 필요 | 오픈이슈 | 진성률 | 가성률 | 적용 기준 |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |');
+  lines.push('| 서비스 | 차수 | 전체 | 진성 이슈 | 중복 | 이슈아님 | 재현불가 | 가성 합계 | 확인 필요 | 오픈이슈 | 진성률(전체 대비) | 진성률(확정 건 기준) | 가성률(전체 대비) | 적용 기준 |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |');
   result.serviceMetrics.forEach((s) => {
     lines.push(
-      `| ${s.service} | ${s.roundCount}차 | ${s.total} | ${s.valid} | ${s.duplicate} | ${s.not_bug} | ${s.unreproducible} | ${s.falseTotal} | ${s.review} | ${s.pending} | ${s.validRate}% | ${s.falseRate}% | ${s.criteriaLabel} |`
+      `| ${s.service} | ${s.roundCount}차 | ${s.total} | ${s.valid} | ${s.duplicate} | ${s.not_bug} | ${s.unreproducible} | ${s.falseTotal} | ${s.review} | ${s.pending} | ${s.validRate}% | ${s.decidedValidRate}% | ${s.falseRate}% | ${s.criteriaLabel} |`
     );
   });
   if (availDims.some((d) => d.id === 'assignee')) {
     const asg = buildDimensionStats(result.issues, 'assignee', 'total', result.services);
     lines.push('');
     lines.push('#### 2. 전체 담당자 순위 (상위 10명)');
-    lines.push('| 순위 | 담당자 | 서비스 | 전체 | 진성 이슈 | 가성 합계 | 진성률 | 평균 처리일 |');
-    lines.push('| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |');
+    lines.push('| 순위 | 담당자 | 서비스 | 전체 | 진성 이슈 | 가성 합계 | 진성률(전체 대비) | 진성률(확정 건 기준) | 평균 처리일 |');
+    lines.push('| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |');
     asg.global.slice(0, 10).forEach((r) => {
       lines.push(
-        `| ${r.rank > 0 ? `#${r.rank}` : '-'} | ${r.label} | ${r.services.join(', ')} | ${r.total} | ${r.valid} | ${r.falseTotal} | ${r.validRate}% | ${r.avgLeadDays !== null ? `${r.avgLeadDays}일` : '-'} |`
+        `| ${r.rank > 0 ? `#${r.rank}` : '-'} | ${r.label} | ${r.services.join(', ')} | ${r.total} | ${r.valid} | ${r.falseTotal} | ${r.validRate}% | ${r.decidedValidRate}% | ${r.avgLeadDays !== null ? `${r.avgLeadDays}일` : '-'} |`
       );
     });
   }
@@ -978,23 +1034,23 @@ export function buildMarkdownReport(
     const pri = buildDimensionStats(result.issues, 'priority', 'total', result.services);
     lines.push('');
     lines.push('#### 3. 우선순위별 현황');
-    lines.push('| 우선순위 | 전체 | 진성 이슈 | 가성 합계 | 확인·오픈 | 진성률 | 평균 처리일 |');
-    lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: |');
+    lines.push('| 우선순위 | 전체 | 진성 이슈 | 가성 합계 | 확인·오픈 | 진성률(전체 대비) | 진성률(확정 건 기준) | 평균 처리일 |');
+    lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
     pri.global.forEach((r) => {
       lines.push(
-        `| ${r.label} | ${r.total} | ${r.valid} | ${r.falseTotal} | ${r.review + r.pending} | ${r.validRate}% | ${r.avgLeadDays !== null ? `${r.avgLeadDays}일` : '-'} |`
+        `| ${r.label} | ${r.total} | ${r.valid} | ${r.falseTotal} | ${r.review + r.pending} | ${r.validRate}% | ${r.decidedValidRate}% | ${r.avgLeadDays !== null ? `${r.avgLeadDays}일` : '-'} |`
       );
     });
   }
   lines.push('');
   lines.push('#### 4. QA 차수별 집계');
-  lines.push('| 서비스 | 차수 | 기간 | 영업일 | 전체 | 진성 이슈 | 중복 | 이슈아님 | 재현불가 | 가성 합계 | 확인 필요 | 오픈이슈 | 진성률 | 가성률 |');
-  lines.push('| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 서비스 | 차수 | 기간 | 영업일 | 전체 | 진성 이슈 | 중복 | 이슈아님 | 재현불가 | 가성 합계 | 확인 필요 | 오픈이슈 | 진성률(전체 대비) | 진성률(확정 건 기준) | 가성률(전체 대비) |');
+  lines.push('| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   groupRoundsByService(result)
     .flatMap((g) => g.rounds)
     .forEach((r) => {
       lines.push(
-        `| ${r.service} | ${r.name} | ${r.periodLabel} | ${r.businessDays}일 | ${r.total} | ${r.valid} | ${r.duplicate} | ${r.not_bug} | ${r.unreproducible} | ${r.falseTotal} | ${r.review} | ${r.pending} | ${r.validRate}% | ${r.falseRate}% |`
+        `| ${r.service} | ${r.name} | ${r.periodLabel} | ${r.businessDays}일 | ${r.total} | ${r.valid} | ${r.duplicate} | ${r.not_bug} | ${r.unreproducible} | ${r.falseTotal} | ${r.review} | ${r.pending} | ${r.validRate}% | ${r.decidedValidRate}% | ${r.falseRate}% |`
       );
     });
   return lines.join('\n');
@@ -1009,25 +1065,126 @@ const escHtml = (s: unknown) =>
 const safeJsonForScript = (obj: unknown) =>
   JSON.stringify(obj).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
-export function downloadStandaloneHTMLReport(
+export interface HtmlExportOptions {
+  // Sections
+  includeMonthly: boolean;
+  includeServices: boolean;
+  includeRounds: boolean;
+  includeHeatmap: boolean;
+  includeBreakdown: boolean;
+  includeRoundTable: boolean;
+  includeIssueList: boolean;
+  // Details & security / anonymization
+  includeIssueLinks: boolean;
+  includeDecisionTrace: boolean;
+  includeStatusResolution: boolean;
+  includeAssignee: boolean;
+  // Controls & layout
+  includeNavBar: boolean;
+  includeServiceFilter: boolean;
+  includeThemeToggle: boolean;
+  includePrintButton: boolean;
+  defaultBarMode: 'simple' | 'detail';
+  themeMode: 'auto' | 'dark' | 'light';
+}
+
+export const DEFAULT_HTML_EXPORT_OPTIONS: HtmlExportOptions = {
+  includeMonthly: true,
+  includeServices: true,
+  includeRounds: true,
+  includeHeatmap: true,
+  includeBreakdown: true,
+  includeRoundTable: true,
+  includeIssueList: true,
+  includeIssueLinks: true,
+  includeDecisionTrace: true,
+  includeStatusResolution: true,
+  includeAssignee: true,
+  includeNavBar: true,
+  includeServiceFilter: true,
+  includeThemeToggle: true,
+  includePrintButton: true,
+  defaultBarMode: 'simple',
+  themeMode: 'auto',
+};
+
+export const HTML_EXPORT_PRESETS: Record<'full' | 'summary' | 'external', Partial<HtmlExportOptions>> = {
+  full: { ...DEFAULT_HTML_EXPORT_OPTIONS },
+  summary: {
+    ...DEFAULT_HTML_EXPORT_OPTIONS,
+    includeIssueList: false,
+    includeIssueLinks: false,
+    includeDecisionTrace: false,
+    includeStatusResolution: false,
+  },
+  external: {
+    ...DEFAULT_HTML_EXPORT_OPTIONS,
+    includeIssueList: false,
+    includeIssueLinks: false,
+    includeDecisionTrace: false,
+    includeStatusResolution: false,
+    includeAssignee: false,
+    includeThemeToggle: false,
+  },
+};
+
+export function buildStandaloneHTMLReport(
   rawResult: AnalysisResult,
   fromMonth: string,
   toMonth: string,
   theme: 'dark' | 'light' = 'dark',
-  scopeService?: string
-) {
+  scopeService?: string,
+  rawOptions?: Partial<HtmlExportOptions>
+): { html: string; filename: string } {
+  const opts: HtmlExportOptions = { ...DEFAULT_HTML_EXPORT_OPTIONS, ...(rawOptions || {}) };
+  const effectiveTheme: 'dark' | 'light' =
+    opts.themeMode === 'dark' || opts.themeMode === 'light' ? opts.themeMode : theme;
+  const isDarkInit = effectiveTheme === 'dark';
+
+  const effIssueLinks = opts.includeIssueList && opts.includeIssueLinks;
+  const effDecisionTrace = opts.includeIssueList && opts.includeDecisionTrace;
+  const effStatusRes = opts.includeIssueList && opts.includeStatusResolution;
+  const effAssignee = opts.includeAssignee;
+
   const result = filterResultByService(rawResult, scopeService);
-  const isDarkInit = theme === 'dark';
   const generatedAt = new Date().toLocaleString('ko-KR');
 
-  // Compact client-side dataset so the standalone HTML supports interactive filtering,
-  // 3-color/6-color dual-axis SVG charts, sorting, and search completely offline.
+  const sectionDefs: Array<{
+    key: string;
+    enabled: boolean;
+    id: string;
+    navLabel: string;
+  }> = [
+    { key: 'monthly', enabled: opts.includeMonthly, id: 'sec-monthly', navLabel: '월별 추이' },
+    { key: 'services', enabled: opts.includeServices, id: 'sec-services', navLabel: '서비스 비교' },
+    { key: 'rounds', enabled: opts.includeRounds, id: 'sec-rounds', navLabel: '차수 추이 · 목록' },
+    { key: 'heatmap', enabled: opts.includeHeatmap, id: 'sec-heatmap', navLabel: '월별 비교표' },
+    {
+      key: 'breakdown',
+      enabled: opts.includeBreakdown,
+      id: 'sec-breakdown',
+      navLabel: effAssignee ? '담당자 · 우선순위' : '세부 집계',
+    },
+    { key: 'roundTable', enabled: opts.includeRoundTable, id: 'sec-round-table', navLabel: '차수 집계표' },
+    { key: 'list', enabled: opts.includeIssueList, id: 'sec-list', navLabel: '이슈 목록' },
+  ];
+  const visibleSections = sectionDefs
+    .filter((s) => s.enabled)
+    .map((s, idx) => ({ ...s, num: String(idx + 1).padStart(2, '0') }));
+  const secNumMap = Object.fromEntries(visibleSections.map((s) => [s.key, s.num]));
+
+  const needsReason = opts.includeMonthly || opts.includeBreakdown;
+  const needsDimMeta = opts.includeBreakdown || opts.includeIssueList;
+
+  // Compact client-side dataset scrubbed according to selected options.
+  // Disabled fields (keys, summaries, URLs, traces, status/resolution, assignees) are omitted completely.
   const payload = {
     meta: {
       fromMonth,
       toMonth,
       generatedAt,
       overriddenCount: result.totals.overriddenCount,
+      ...(effIssueLinks ? { issueBaseUrl: JIRA_ISSUE_BASE_URL } : {}),
     },
     services: result.services,
     serviceCriteria: Object.fromEntries(
@@ -1051,42 +1208,73 @@ export function downloadStandaloneHTMLReport(
       review: r.review,
       pending: r.pending,
       validRate: r.validRate,
+      decidedValidRate: r.decidedValidRate,
     })),
     issues: result.issues.map((i) => {
-      const reason =
-        i.category === 'duplicate' || i.category === 'not_bug' || i.category === 'unreproducible'
-          ? i.isOverridden
-            ? `수동 판단 · ${CATEGORY_META[i.category].shortLabel}`
-            : i.decisionTrace
-                .replace(/^(1단계|2단계)\s*/, '')
-                .replace(/^직접지정 · |^자동제안 · /, '')
-          : '';
-      return {
+      const row: Record<string, unknown> = {
         svc: i.service,
         mon: i.month,
-        day: i.day || i.month,
-        rid: i.roundId,
-        rname: i.roundName,
-        key: i.key,
         cat: i.category,
-        ovr: i.isOverridden ? 1 : 0,
-        sum: i.summary || '(제목 없음)',
         pri: i.priority || '',
         hi: isHighPriorityLabel(i.priority) ? 1 : 0,
-        st: i.status || '',
-        res: i.resolution || '',
-        asg: i.assignee || '',
-        rep: getReporterValue(i),
-        type: i.issueType || '',
-        comp: i.component || '',
-        lbl: i.labels || '',
         lt: computeLeadTimeDays(i),
-        trace: i.decisionTrace || '',
-        crit: i.criteriaLabel || '',
-        revNote: i.needsReviewFlag && i.reviewReason ? i.reviewReason : '',
-        reason,
       };
+      if (needsReason) {
+        row.reason =
+          i.category === 'duplicate' || i.category === 'not_bug' || i.category === 'unreproducible'
+            ? i.isOverridden
+              ? `수동 판단 · ${CATEGORY_META[i.category].shortLabel}`
+              : i.decisionTrace
+                  .replace(/^(1단계|2단계)\s*/, '')
+                  .replace(/^직접지정 · |^자동제안 · /, '')
+            : '';
+      }
+      if (needsDimMeta) {
+        row.type = i.issueType || '';
+        row.comp = i.component || '';
+        row.lbl = i.labels || '';
+        if (effAssignee) {
+          row.asg = i.assignee || '';
+          row.rep = getReporterValue(i);
+        }
+      }
+      if (opts.includeIssueList) {
+        row.day = i.day || i.month;
+        row.rid = i.roundId;
+        row.rname = i.roundName;
+        row.key = i.key;
+        row.ovr = i.isOverridden ? 1 : 0;
+        row.sum = i.summary || '(제목 없음)';
+        if (effStatusRes) {
+          row.st = i.status || '';
+          row.res = i.resolution || '';
+        }
+        if (effDecisionTrace) {
+          row.trace = i.decisionTrace || '';
+          row.crit = i.criteriaLabel || '';
+          row.revNote = i.needsReviewFlag && i.reviewReason ? i.reviewReason : '';
+        }
+      }
+      return row;
     }),
+  };
+
+  const clientOpts = {
+    monthly: opts.includeMonthly,
+    services: opts.includeServices,
+    rounds: opts.includeRounds,
+    heatmap: opts.includeHeatmap,
+    breakdown: opts.includeBreakdown,
+    roundTable: opts.includeRoundTable,
+    issueList: opts.includeIssueList,
+    issueLinks: effIssueLinks,
+    decisionTrace: effDecisionTrace,
+    statusRes: effStatusRes,
+    assignee: effAssignee,
+    navBar: opts.includeNavBar && visibleSections.length > 0,
+    serviceFilter: opts.includeServiceFilter,
+    themeToggle: opts.includeThemeToggle,
+    printBtn: opts.includePrintButton,
   };
 
   const html = `<!doctype html>
@@ -1095,91 +1283,96 @@ export function downloadStandaloneHTMLReport(
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JiraLens QA 분석 리포트 (${escHtml(fromMonth)} ~ ${escHtml(toMonth)})</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root{
     color-scheme:light;
-    --bg:#f4f5f7;
+    --bg:#f5f6f8;
     --surface:#ffffff;
     --surface-sub:#f8f9fb;
-    --surface-group:#f1f5f9;
-    --surface-hover:#f1f5f9;
+    --surface-group:#f3f4f6;
+    --surface-hover:#f1f3f6;
     --seg-bg:#e5e7eb;
     --seg-active:#ffffff;
-    --border:#e4e7ec;
-    --border-soft:#eef0f4;
-    --text:#101828;
-    --text-2:#475467;
-    --muted:#667085;
+    --border:#e5e7eb;
+    --border-soft:#eef0f3;
+    --text:#111827;
+    --text-2:#4b5563;
+    --muted:#6b7280;
     --zero:#cbd5e1;
-    --grid:#eef1f5;
-    --accent:#2563eb;
-    --accent-soft:rgba(37,99,235,0.1);
-    --valid:#059669;
-    --false:#e11d48;
-    --dup:#d97706;
-    --unrep:#7c3aed;
-    --review:#ea580c;
+    --grid:#eef0f3;
+    --accent:#335c85;
+    --accent-soft:rgba(51,92,133,0.09);
+    --valid:#2f856d;
+    --false:#b84a5e;
+    --dup:#b07b3a;
+    --unrep:#6e639e;
+    --review:#b86b3a;
     --pending:#94a3b8;
-    --rate:#2563eb;
-    --h-good:rgba(5,150,105,0.16);
-    --h-ok:rgba(37,99,235,0.12);
-    --h-warn:rgba(217,119,6,0.15);
-    --h-bad:rgba(225,29,72,0.15);
-    --tip-bg:rgba(255,255,255,0.97);
+    --rate:#335c85;
+    --h-good:rgba(47,133,109,0.12);
+    --h-ok:rgba(51,92,133,0.10);
+    --h-warn:rgba(176,123,58,0.11);
+    --h-bad:rgba(184,74,94,0.11);
+    --tip-bg:rgba(255,255,255,0.98);
     --tip-border:#e2e8f0;
-    --tip-text:#0f172a;
-    --tip-muted:#475569;
-    --tip-shadow:0 10px 28px rgba(15,23,42,0.14);
-    --card-shadow:0 1px 3px rgba(15,23,42,0.06),0 1px 2px rgba(15,23,42,0.04);
-    --hero-glow:radial-gradient(640px 200px at 0% 0%,rgba(37,99,235,0.07),transparent 70%);
-    --nav-bg:rgba(244,245,247,0.92);
-    --track:#e2e8f0;
+    --tip-text:#111827;
+    --tip-muted:#4b5563;
+    --tip-shadow:0 8px 24px rgba(15,23,42,0.12);
+    --card-shadow:0 1px 2px rgba(15,23,42,0.04);
+    --hero-glow:none;
+    --nav-bg:rgba(245,246,248,0.94);
+    --track:#e5e7eb;
     --input-bg:#f8f9fb;
-    --input-border:#d0d5dd;
+    --input-border:#d1d5db;
     --sb-track:transparent;
     --sb-thumb:rgba(100,116,139,0.28);
     --sb-thumb-hover:rgba(71,85,105,0.48);
   }
   html.dark{
     color-scheme:dark;
-    --bg:#0b0e14;
-    --surface:#121721;
-    --surface-sub:#171d29;
-    --surface-group:#1b2333;
-    --surface-hover:#1d2638;
-    --seg-bg:#1e2636;
-    --seg-active:#2d384d;
-    --border:#232c3d;
-    --border-soft:#1b2332;
-    --text:#f2f4f7;
-    --text-2:#cbd5e1;
-    --muted:#94a3b8;
-    --zero:#475569;
-    --grid:#1f2937;
-    --accent:#3b82f6;
-    --accent-soft:rgba(59,130,246,0.16);
-    --valid:#34d399;
-    --false:#fb7185;
-    --dup:#fbbf24;
-    --unrep:#a78bfa;
-    --review:#fb923c;
+    --bg:#0f1217;
+    --surface:#151921;
+    --surface-sub:#1b202b;
+    --surface-group:#1f2532;
+    --surface-hover:#222937;
+    --seg-bg:#1f2532;
+    --seg-active:#2d3546;
+    --border:#272e3c;
+    --border-soft:#1e2430;
+    --text:#eceff4;
+    --text-2:#c5ccd8;
+    --muted:#8f99a8;
+    --zero:#4b5563;
+    --grid:#202736;
+    --accent:#6d9bc4;
+    --accent-soft:rgba(109,155,196,0.14);
+    --valid:#4fa88d;
+    --false:#c96e7d;
+    --dup:#c49a5c;
+    --unrep:#9187b8;
+    --review:#c9885c;
     --pending:#64748b;
-    --rate:#60a5fa;
-    --h-good:rgba(16,185,129,0.24);
-    --h-ok:rgba(59,130,246,0.22);
-    --h-warn:rgba(245,158,11,0.24);
-    --h-bad:rgba(244,63,94,0.24);
-    --tip-bg:rgba(15,23,42,0.97);
-    --tip-border:#334155;
-    --tip-text:#f8fafc;
-    --tip-muted:#cbd5e1;
-    --tip-shadow:0 12px 32px rgba(0,0,0,0.45);
-    --card-shadow:0 1px 3px rgba(0,0,0,0.28),inset 0 1px 0 rgba(255,255,255,0.03);
-    --hero-glow:radial-gradient(680px 220px at 0% 0%,rgba(59,130,246,0.11),transparent 70%);
-    --nav-bg:rgba(11,14,20,0.88);
-    --track:#1e2636;
-    --input-bg:#0f141e;
-    --input-border:#2d384d;
+    --rate:#6d9bc4;
+    --h-good:rgba(79,168,141,0.18);
+    --h-ok:rgba(109,155,196,0.16);
+    --h-warn:rgba(196,154,92,0.18);
+    --h-bad:rgba(201,110,125,0.18);
+    --tip-bg:rgba(21,25,33,0.98);
+    --tip-border:#333d4f;
+    --tip-text:#eceff4;
+    --tip-muted:#c5ccd8;
+    --tip-shadow:0 10px 28px rgba(0,0,0,0.42);
+    --card-shadow:none;
+    --hero-glow:none;
+    --nav-bg:rgba(15,18,23,0.92);
+    --track:#252c3b;
+    --input-bg:#11151d;
+    --input-border:#2e3748;
     --sb-track:rgba(15,23,42,0.35);
     --sb-thumb:rgba(100,116,139,0.4);
     --sb-thumb-hover:rgba(148,163,184,0.6);
@@ -1191,9 +1384,10 @@ export function downloadStandaloneHTMLReport(
   ::-webkit-scrollbar-thumb{background-color:var(--sb-thumb);border-radius:999px;border:2px solid transparent;background-clip:content-box}
   ::-webkit-scrollbar-thumb:hover{background-color:var(--sb-thumb-hover)}
   ::-webkit-scrollbar-corner{background:transparent}
-  body{margin:0;background:var(--bg);color:var(--text);font:13.5px/1.5 "IBM Plex Sans KR","Plus Jakarta Sans",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;transition:background .15s,color .15s}
-  .mono{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
-  .tnum{font-variant-numeric:tabular-nums}
+  body{margin:0;background:var(--bg);color:var(--text);font:13.5px/1.55 "Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,-apple-system,sans-serif;font-feature-settings:"tnum" 1,"ss01" 1;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;transition:background .15s,color .15s}
+  html.dark body{letter-spacing:0.005em}
+  .mono{font-family:"IBM Plex Mono","Pretendard Variable",Pretendard,ui-monospace,"SF Mono",Menlo,monospace;font-variant-numeric:tabular-nums lining-nums;font-feature-settings:"tnum" 1,"lnum" 1}
+  .tnum{font-variant-numeric:tabular-nums lining-nums;font-feature-settings:"tnum" 1,"lnum" 1}
   button,select,input{font:inherit;color:inherit}
 
   /* Unified Masthead Header matching page & card palette */
@@ -1286,24 +1480,36 @@ export function downloadStandaloneHTMLReport(
   .sbar-seg:hover{filter:brightness(1.14)}
   .sbar-val{font-size:11px;text-align:right;color:var(--text-2);white-space:nowrap}
 
-  /* Service-Grouped QA Round Cards */
-  .svc-rlist{display:flex;flex-direction:column;gap:14px;padding:16px;background:var(--surface-sub)}
-  .svc-rgroup{border:1px solid var(--border);border-left-width:4px;border-radius:11px;background:var(--surface);overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,0.04)}
-  .svc-rhd{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 14px;background:var(--surface-group);border-bottom:1px solid var(--border)}
+  /* Service-Grouped QA Round Cards (calm distinct panels per service) */
+  .svc-rlist{display:flex;flex-direction:column;gap:12px;padding:14px;background:var(--bg)}
+  .svc-rgroup{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--svc-accent,var(--accent));border-radius:8px;overflow:hidden;box-shadow:var(--card-shadow)}
+  .svc-tone-0{--svc-accent:#446b94;--svc-head:rgba(68,107,148,0.08);--svc-text:#2e4e6e}
+  .svc-tone-1{--svc-accent:#3c7f6f;--svc-head:rgba(60,127,111,0.08);--svc-text:#265c4f}
+  .svc-tone-2{--svc-accent:#6e6699;--svc-head:rgba(110,102,153,0.08);--svc-text:#4a436c}
+  .svc-tone-3{--svc-accent:#9c7640;--svc-head:rgba(156,118,64,0.08);--svc-text:#6e5025}
+  .svc-tone-4{--svc-accent:#9c5968;--svc-head:rgba(156,89,104,0.08);--svc-text:#6f3a47}
+  .svc-tone-5{--svc-accent:#586b7d;--svc-head:rgba(88,107,125,0.08);--svc-text:#3a4a58}
+  html.dark .svc-tone-0{--svc-accent:#6f97c0;--svc-head:rgba(111,151,192,0.12);--svc-text:#a3c3e2}
+  html.dark .svc-tone-1{--svc-accent:#5ea392;--svc-head:rgba(94,163,146,0.12);--svc-text:#95cbbe}
+  html.dark .svc-tone-2{--svc-accent:#928bb8;--svc-head:rgba(146,139,184,0.12);--svc-text:#bdb8da}
+  html.dark .svc-tone-3{--svc-accent:#bfa06b;--svc-head:rgba(191,160,107,0.12);--svc-text:#dac49c}
+  html.dark .svc-tone-4{--svc-accent:#c0808f;--svc-head:rgba(192,128,143,0.12);--svc-text:#dbb0ba}
+  html.dark .svc-tone-5{--svc-accent:#8396a8;--svc-head:rgba(131,150,168,0.12);--svc-text:#b3c1cf}
+  .svc-rhd{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;background:var(--svc-head,var(--surface-sub));border-bottom:1px solid var(--border-soft)}
   .svc-rname{display:flex;align-items:center;gap:8px;min-width:0}
-  .svc-rdot{width:9px;height:9px;border-radius:999px;flex-shrink:0}
-  .svc-rname b{font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .svc-rname small{font-size:11px;color:var(--muted)}
-  .svc-rstats{display:flex;align-items:center;gap:12px;font-size:11px;color:var(--muted);white-space:nowrap}
-  .svc-rstats strong{color:var(--text);font-weight:700}
-  .tl-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:9px;padding:12px}
-  .rcard{background:var(--surface-sub);border:1px solid var(--border);border-top-width:3px;border-radius:9px;padding:9px 11px;text-align:left;cursor:pointer;transition:border-color .14s,background .14s,transform .14s,box-shadow .14s}
-  .rcard:hover{border-color:var(--accent);background:var(--accent-soft);transform:translateY(-2px);box-shadow:0 4px 12px rgba(37,99,235,0.12)}
+  .svc-rmark{width:8px;height:8px;border-radius:2px;background:var(--svc-accent,var(--accent));flex-shrink:0}
+  .svc-rname b{font-size:13.5px;font-weight:700;letter-spacing:-0.01em;color:var(--svc-text,var(--text));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .svc-rcnt{font-size:10.5px;font-weight:500;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:1px 6px;flex-shrink:0}
+  .svc-rstats{display:flex;align-items:center;gap:12px;font-size:11px;color:var(--text-2);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .svc-rstats strong{color:var(--text);font-weight:600}
+  .tl-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:8px;padding:12px}
+  .rcard{background:var(--surface-sub);border:1px solid var(--border);border-radius:8px;padding:9px 11px;text-align:left;cursor:pointer;transition:border-color .14s,background .14s}
+  .rcard:hover{border-color:var(--muted);background:var(--surface-hover)}
   .rtop{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:12px}
-  .rtop b{color:var(--text);white-space:nowrap}
-  .rper{font-size:10px;color:var(--muted);margin-top:2px}
-  .rbar{display:flex;height:5px;border-radius:999px;background:var(--track);overflow:hidden;margin:8px 0 6px}
-  .rfoot{display:flex;justify-content:space-between;font-size:10px;color:var(--muted)}
+  .rtop b{color:var(--text);font-weight:600;white-space:nowrap}
+  .rper{font-size:10.5px;color:var(--muted);margin-top:2px}
+  .rbar{display:flex;height:4px;border-radius:999px;background:var(--track);overflow:hidden;margin:8px 0 6px}
+  .rfoot{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 
   /* Tables */
   .twrap{overflow:auto}
@@ -1385,8 +1591,8 @@ export function downloadStandaloneHTMLReport(
       --bg:#fff;--surface:#fff;--surface-sub:#f8f9fb;--surface-group:#f1f5f9;--surface-hover:#fff;
       --hero-glow:none;
       --border:#e2e8f0;--border-soft:#eef0f4;--text:#0f172a;--text-2:#334155;--muted:#64748b;--zero:#cbd5e1;
-      --grid:#e2e8f0;--valid:#059669;--false:#e11d48;--dup:#d97706;--unrep:#7c3aed;--review:#ea580c;--pending:#94a3b8;--rate:#2563eb;
-      --track:#e2e8f0;--h-good:rgba(5,150,105,0.16);--h-ok:rgba(37,99,235,0.12);--h-warn:rgba(217,119,6,0.15);--h-bad:rgba(225,29,72,0.15);
+      --grid:#e5e7eb;--valid:#2f856d;--false:#b84a5e;--dup:#b07b3a;--unrep:#6e639e;--review:#b86b3a;--pending:#94a3b8;--rate:#335c85;
+      --track:#e5e7eb;--h-good:rgba(47,133,109,0.12);--h-ok:rgba(51,92,133,0.10);--h-warn:rgba(176,123,58,0.11);--h-bad:rgba(184,74,94,0.11);
       --card-shadow:none;
     }
     body{background:#fff;color:#0f172a}
@@ -1409,41 +1615,35 @@ export function downloadStandaloneHTMLReport(
         <h1>서비스 · QA 차수별 진성 · 가성 이슈 리포트</h1>
         <p class="hero-lead" id="heroLead"></p>
       </div>
-      <div class="actions">
-        <button type="button" class="abtn" id="themeBtn">${isDarkInit ? '라이트 모드' : '다크 모드'}</button>
-        <button type="button" class="abtn abtn-primary" id="printBtn">인쇄 / PDF</button>
-      </div>
+      ${opts.includeThemeToggle || opts.includePrintButton ? `<div class="actions">
+        ${opts.includeThemeToggle ? `<button type="button" class="abtn" id="themeBtn">${isDarkInit ? '라이트 모드' : '다크 모드'}</button>` : ''}
+        ${opts.includePrintButton ? `<button type="button" class="abtn abtn-primary" id="printBtn">인쇄 / PDF</button>` : ''}
+      </div>` : ''}
     </div>
     <div class="hero-kpis" id="kpiGrid"></div>
     <div class="comp-wrap" id="heroComp"></div>
   </div>
 </header>
 
-<nav class="navstrip" aria-label="리포트 섹션 이동">
+${clientOpts.navBar || clientOpts.serviceFilter ? `<nav class="navstrip" aria-label="리포트 섹션 이동">
   <div class="navstrip-in">
-    <div class="jump-bar" id="jumpBar">
-      <a class="jump-link active" href="#sec-monthly">월별 추이</a>
-      <a class="jump-link" href="#sec-services">서비스 비교</a>
-      <a class="jump-link" href="#sec-rounds">차수 추이 · 목록</a>
-      <a class="jump-link" href="#sec-heatmap">월별 비교표</a>
-      <a class="jump-link" href="#sec-breakdown">담당자 · 우선순위</a>
-      <a class="jump-link" href="#sec-round-table">차수 집계표</a>
-      <a class="jump-link" href="#sec-list">이슈 목록</a>
-    </div>
-    <div class="svc-bar" id="svcBar"></div>
+    ${clientOpts.navBar ? `<div class="jump-bar" id="jumpBar">
+      ${visibleSections.map((s, idx) => `<a class="jump-link${idx === 0 ? ' active' : ''}" href="#${s.id}">${escHtml(s.navLabel)}</a>`).join('\n      ')}
+    </div>` : ''}
+    ${clientOpts.serviceFilter ? `<div class="svc-bar" id="svcBar"></div>` : ''}
   </div>
-</nav>
+</nav>` : ''}
 
-<main class="main">
+${visibleSections.length > 0 ? `<main class="main">
 
-  <!-- 01. MONTHLY TREND & FALSE REASONS -->
+  ${opts.includeMonthly ? `<!-- MONTHLY TREND & FALSE REASONS -->
   <section class="report-sec" id="sec-monthly">
     <div class="sec-hd">
       <div class="sec-title-wrap">
-        <span class="sec-num mono">01</span>
+        <span class="sec-num mono">${secNumMap.monthly}</span>
         <h2 class="sec-title">월별 진성 · 가성 이슈 추이 및 가성 주요 사유</h2>
       </div>
-      <span class="sec-desc">막대를 클릭하면 아래 이슈 목록이 해당 월로 필터됩니다.</span>
+      <span class="sec-desc">${opts.includeIssueList ? '막대를 클릭하면 아래 이슈 목록이 해당 월로 필터됩니다.' : '월별 진성 · 가성 건수와 진성률 추이입니다.'}</span>
     </div>
     <div class="grid-12">
       <div class="card" style="display:flex;flex-direction:column">
@@ -1464,13 +1664,13 @@ export function downloadStandaloneHTMLReport(
         <div id="reasonWrap" style="margin:auto 0"></div>
       </div>
     </div>
-  </section>
+  </section>` : ''}
 
-  <!-- 02. SERVICE COMPARISON -->
+  ${opts.includeServices ? `<!-- SERVICE COMPARISON -->
   <section class="report-sec" id="sec-services">
     <div class="sec-hd">
       <div class="sec-title-wrap">
-        <span class="sec-num mono">02</span>
+        <span class="sec-num mono">${secNumMap.services}</span>
         <h2 class="sec-title">서비스별 종합 비교</h2>
       </div>
       <span class="sec-desc">서비스 행이나 막대를 클릭하면 전체 리포트가 해당 서비스로 필터됩니다.</span>
@@ -1491,16 +1691,16 @@ export function downloadStandaloneHTMLReport(
         <div class="twrap" id="svcTableWrap"></div>
       </div>
     </div>
-  </section>
+  </section>` : ''}
 
-  <!-- 03. QA ROUND TREND & CARDS -->
+  ${opts.includeRounds ? `<!-- QA ROUND TREND & CARDS -->
   <section class="report-sec" id="sec-rounds">
     <div class="sec-hd">
       <div class="sec-title-wrap">
-        <span class="sec-num mono">03</span>
+        <span class="sec-num mono">${secNumMap.rounds}</span>
         <h2 class="sec-title">QA 차수별 추이 및 차수 목록</h2>
       </div>
-      <span class="sec-desc" id="roundSecMeta">차수 막대 또는 카드를 클릭하면 해당 차수 이슈를 바로 확인합니다.</span>
+      <span class="sec-desc" id="roundSecMeta">${opts.includeIssueList ? '차수 막대 또는 카드를 클릭하면 해당 차수 이슈를 바로 확인합니다.' : '서비스별 QA 차수 진행 추이와 요약 카드입니다.'}</span>
     </div>
     <div class="card" style="display:flex;flex-direction:column">
       <div class="card-hd">
@@ -1516,20 +1716,20 @@ export function downloadStandaloneHTMLReport(
     <div class="card card-flush">
       <div class="card-hd-bar">
         <span class="card-title">서비스별 QA 차수 목록</span>
-        <span class="card-sub">클릭 시 해당 차수 이슈 보기</span>
+        <span class="card-sub">${opts.includeIssueList ? '클릭 시 해당 차수 이슈 보기' : '차수별 진행 요약'}</span>
       </div>
       <div id="roundCardsWrap"></div>
     </div>
-  </section>
+  </section>` : ''}
 
-  <!-- 04. SERVICE x MONTH HEATMAP -->
+  ${opts.includeHeatmap ? `<!-- SERVICE x MONTH HEATMAP -->
   <section class="report-sec" id="sec-heatmap">
     <div class="sec-hd">
       <div class="sec-title-wrap">
-        <span class="sec-num mono">04</span>
+        <span class="sec-num mono">${secNumMap.heatmap}</span>
         <h2 class="sec-title">서비스 × 월별 비교표</h2>
       </div>
-      <span class="sec-desc">칸 안의 분수는 (진성 건수 / 전체 건수)이며, 클릭 시 해당 서비스·월 이슈로 이동합니다.</span>
+      <span class="sec-desc">${opts.includeIssueList ? '칸 안의 분수는 (진성 건수 / 전체 건수)이며, 클릭 시 해당 서비스·월 이슈로 이동합니다.' : '칸 안의 분수는 (진성 건수 / 전체 건수)입니다.'}</span>
     </div>
     <div class="card">
       <div class="card-hd">
@@ -1538,16 +1738,16 @@ export function downloadStandaloneHTMLReport(
       </div>
       <div class="twrap" id="heatWrap" style="border:1px solid var(--border);border-radius:8px"></div>
     </div>
-  </section>
+  </section>` : ''}
 
-  <!-- 05. ASSIGNEE / PRIORITY / DIMENSIONS -->
+  ${opts.includeBreakdown ? `<!-- BREAKDOWN DIMENSIONS -->
   <section class="report-sec" id="sec-breakdown">
     <div class="sec-hd">
       <div class="sec-title-wrap">
-        <span class="sec-num mono">05</span>
-        <h2 class="sec-title">담당자 · 우선순위 세부 집계</h2>
+        <span class="sec-num mono">${secNumMap.breakdown}</span>
+        <h2 class="sec-title">${effAssignee ? '담당자 · 우선순위 세부 집계' : '우선순위 · 유형 세부 집계'}</h2>
       </div>
-      <span class="sec-desc">행을 클릭하면 해당 조건의 이슈 목록으로 이동합니다.</span>
+      <span class="sec-desc">${opts.includeIssueList ? '행을 클릭하면 해당 조건의 이슈 목록으로 이동합니다.' : '유형·우선순위·구성 요소별 세부 집계입니다.'}</span>
     </div>
     <div class="card card-flush">
       <div class="card-hd-bar">
@@ -1559,13 +1759,13 @@ export function downloadStandaloneHTMLReport(
       </div>
       <div id="dimBody"></div>
     </div>
-  </section>
+  </section>` : ''}
 
-  <!-- 06. QA ROUND SUMMARY TABLE -->
+  ${opts.includeRoundTable ? `<!-- QA ROUND SUMMARY TABLE -->
   <section class="report-sec" id="sec-round-table">
     <div class="sec-hd">
       <div class="sec-title-wrap">
-        <span class="sec-num mono">06</span>
+        <span class="sec-num mono">${secNumMap.roundTable}</span>
         <h2 class="sec-title">QA 차수별 종합 집계표</h2>
       </div>
       <span class="sec-desc">주말·공휴일을 제외한 영업일 기준 차수별 진성·가성 이슈 집계입니다.</span>
@@ -1583,21 +1783,27 @@ export function downloadStandaloneHTMLReport(
       </div>
       <div class="twrap" id="roundTableWrap"></div>
     </div>
-  </section>
+  </section>` : ''}
 
-  <!-- 07. FULL ISSUE LIST -->
+  ${opts.includeIssueList ? `<!-- FULL ISSUE LIST -->
   <section class="report-sec" id="sec-list">
     <div class="sec-hd">
       <div class="sec-title-wrap">
-        <span class="sec-num mono">07</span>
+        <span class="sec-num mono">${secNumMap.list}</span>
         <h2 class="sec-title">상세 이슈 목록</h2>
       </div>
-      <span class="sec-desc">검색어와 필터로 개별 이슈의 분류 결과와 판정 근거를 확인합니다.</span>
+      <span class="sec-desc">검색어와 필터로 개별 이슈의 분류 결과${effDecisionTrace ? '와 판정 근거' : ''}를 확인합니다.</span>
     </div>
     <div class="card" style="display:flex;flex-direction:column;gap:10px">
       <div class="seg-ctrl" id="listCatTabs" style="flex-wrap:wrap"></div>
       <div class="filters">
-        <input class="inp" id="fltQ" type="text" placeholder="Key · 제목 · 담당자 · 우선순위 · 근거 검색">
+        <input class="inp" id="fltQ" type="text" placeholder="${[
+          'Key',
+          '제목',
+          ...(effAssignee ? ['담당자'] : []),
+          '우선순위',
+          ...(effDecisionTrace ? ['근거'] : []),
+        ].join(' · ')} 검색">
         <select class="sel" id="fltSvc"></select>
         <select class="sel" id="fltRnd" style="max-width:220px"></select>
         <select class="sel" id="fltMon"></select>
@@ -1608,9 +1814,9 @@ export function downloadStandaloneHTMLReport(
     <div class="card card-flush">
       <div class="twrap" style="max-height:620px" id="issueTableWrap"></div>
     </div>
-  </section>
+  </section>` : ''}
 
-</main>
+</main>` : ''}
 
 <footer class="report-footer">
   <span class="mono" id="ftrMeta"></span>
@@ -1622,13 +1828,14 @@ export function downloadStandaloneHTMLReport(
 <script>
 (function(){
   const DATA=${safeJsonForScript(payload)};
+  const OPTS=${safeJsonForScript(clientOpts)};
   const CAT_LABEL={valid:'진성 이슈',duplicate:'중복',not_bug:'이슈아님',unreproducible:'재현불가',review:'확인 필요',pending:'오픈이슈'};
   const FALSE_CATS=new Set(['duplicate','not_bug','unreproducible']);
 
   const state={
     service:'__all__',
-    barMode:'simple',
-    dim:'assignee',
+    barMode:${safeJsonForScript(opts.defaultBarMode)},
+    dim:${safeJsonForScript(effAssignee ? 'asg' : 'pri')},
     dimScope:'all',
     dimSort:'total',
     roundGroup:'service',
@@ -1641,6 +1848,9 @@ export function downloadStandaloneHTMLReport(
     listMon:'',
     listHi:false,
   };
+  const VALID_RATE_ALL_TIP='전체 대비 = 진성 ÷ 전체 (오픈이슈·확인 필요 포함)';
+  const VALID_RATE_DEC_TIP='확정 건 기준 = 진성 ÷ (진성+가성). 오픈이슈와 확인 필요는 확정 건에서 제외.';
+  const FALSE_RATE_ALL_TIP='전체 대비 = 가성 ÷ 전체 (오픈이슈·확인 필요 포함)';
 
   const el=(tag,attrs,children)=>{
     const node=document.createElement(tag);
@@ -1677,8 +1887,8 @@ export function downloadStandaloneHTMLReport(
   const pct=(n,tot)=>tot>0?rnd1((n/tot)*100):0;
   const isDark=()=>document.documentElement.classList.contains('dark');
   const getColors=()=>isDark()
-    ?{valid:'#34d399',falseTotal:'#fb7185',duplicate:'#fbbf24',not_bug:'#fb7185',unreproducible:'#a78bfa',review:'#fb923c',pending:'#64748b',rate:'#60a5fa',axis:'#94a3b8',grid:'#1f2937',stroke:'#121721',txt:'#f2f4f7',darkTxt:'#0b0e14'}
-    :{valid:'#059669',falseTotal:'#e11d48',duplicate:'#d97706',not_bug:'#e11d48',unreproducible:'#7c3aed',review:'#ea580c',pending:'#94a3b8',rate:'#2563eb',axis:'#64748b',grid:'#e9edf2',stroke:'#ffffff',txt:'#101828',darkTxt:'#ffffff'};
+    ?{valid:'#4fa88d',falseTotal:'#c96e7d',duplicate:'#c49a5c',not_bug:'#c96e7d',unreproducible:'#9187b8',review:'#c9885c',pending:'#64748b',rate:'#6d9bc4',axis:'#8f99a8',grid:'#202736',stroke:'#151921',txt:'#eceff4',darkTxt:'#0f1217'}
+    :{valid:'#2f856d',falseTotal:'#b84a5e',duplicate:'#b07b3a',not_bug:'#b84a5e',unreproducible:'#6e639e',review:'#b86b3a',pending:'#94a3b8',rate:'#335c85',axis:'#6b7280',grid:'#eef0f3',stroke:'#ffffff',txt:'#111827',darkTxt:'#ffffff'};
   const rateColor=r=>r>=75?'var(--valid)':r>=55?'var(--accent)':r>=35?'var(--dup)':'var(--false)';
 
   const priRank=lbl=>{
@@ -1748,12 +1958,12 @@ export function downloadStandaloneHTMLReport(
       const pd=sl.filter(i=>i.cat==='pending').length;
       const ft=d+n+u;
       const tot=sl.length;
-      return {label:Number(m.slice(5))+'월',fullLabel:m.slice(0,4)+'년 '+Number(m.slice(5))+'월',sub:'',month:m,total:tot,valid:v,falseTotal:ft,duplicate:d,not_bug:n,unreproducible:u,review:rv,pending:pd,validRate:pct(v,tot)};
+      return {label:Number(m.slice(5))+'월',fullLabel:m.slice(0,4)+'년 '+Number(m.slice(5))+'월',sub:'',month:m,total:tot,valid:v,falseTotal:ft,duplicate:d,not_bug:n,unreproducible:u,review:rv,pending:pd,validRate:pct(v,tot),decidedValidRate:pct(v,v+ft)};
     });
 
     return {
       issues,rounds,total,valid,duplicate,not_bug,unreproducible,falseTotal,review,pending,
-      validRate:pct(valid,total),falseRate:pct(falseTotal,total),
+      validRate:pct(valid,total),decidedValidRate:pct(valid,valid+falseTotal),falseRate:pct(falseTotal,total),
       hasPri,highValid,highOpen,
       leadAvg:leads.length?rnd1(leads.reduce((a,b)=>a+b,0)/leads.length):null,
       leadMed:median(leads),
@@ -1765,6 +1975,7 @@ export function downloadStandaloneHTMLReport(
   }
 
   function jumpToList(opts){
+    if(!OPTS.issueList)return;
     state.listSvc=opts.svc||'';
     state.listMon=opts.mon||'';
     state.listRnd=opts.rnd||'';
@@ -1801,11 +2012,11 @@ export function downloadStandaloneHTMLReport(
       const y=padT+plotH*(1-frac);
       const line=svgEl('line',{x1:padL,x2:W-padR,y1:y,y2:y,stroke:c.grid,'stroke-width':1,'stroke-dasharray':i===0?'':'3 3'});
       svg.appendChild(line);
-      const lTxt=svgEl('text',{x:padL-7,y:y+3.5,'text-anchor':'end',fill:c.axis,'font-size':10.5,'font-family':'JetBrains Mono, ui-monospace, monospace'});
+      const lTxt=svgEl('text',{x:padL-7,y:y+3.5,'text-anchor':'end',fill:c.axis,'font-size':10.5,'font-family':'IBM Plex Mono, Pretendard Variable, Pretendard, ui-monospace, monospace'});
       lTxt.textContent=String(Math.round(niceMax*frac));
       svg.appendChild(lTxt);
       if(i===0||i===2||i===4){
-        const rTxt=svgEl('text',{x:W-padR+6,y:y+3.5,'text-anchor':'start',fill:c.rate,'font-size':10.5,'font-family':'JetBrains Mono, ui-monospace, monospace'});
+        const rTxt=svgEl('text',{x:W-padR+6,y:y+3.5,'text-anchor':'start',fill:c.rate,'font-size':10.5,'font-family':'IBM Plex Mono, Pretendard Variable, Pretendard, ui-monospace, monospace'});
         rTxt.textContent=(frac*100)+'%';
         svg.appendChild(rTxt);
       }
@@ -1821,7 +2032,7 @@ export function downloadStandaloneHTMLReport(
       const tipLines=[
         d.fullLabel||d.label,
         ...(d.sub?[d.sub]:[]),
-        '전체 '+d.total+'건 · 진성률 '+d.validRate+'%',
+        '전체 '+d.total+'건 · 진성률(전체 대비) '+d.validRate+'% · 진성률(확정 건 기준) '+d.decidedValidRate+'%',
         '진성 이슈 '+d.valid+' · 가성 이슈 '+d.falseTotal+' (중복 '+d.duplicate+' / 이슈아님 '+d.not_bug+' / 재현불가 '+d.unreproducible+')',
         ...((d.review||d.pending)?['확인 필요 '+d.review+' · 오픈이슈 '+d.pending]:[])
       ];
@@ -1839,14 +2050,14 @@ export function downloadStandaloneHTMLReport(
         const segTip=[
           d.fullLabel||d.label,
           s.l+': '+val+'건 ('+pct(val,d.total)+'%)',
-          '전체 '+d.total+'건 중 진성률 '+d.validRate+'%'
+          '진성률(전체 대비) '+d.validRate+'% · 확정 건 기준 '+d.decidedValidRate+'%'
         ].join('\\n');
         const rect=svgEl('rect',{x:cx-barW/2,y:y1,width:barW,height:h,rx:1.5,fill:s.col,stroke:c.stroke,'stroke-width':0.9,class:'bar-seg','data-tip':segTip});
         if(opts.onClick)rect.addEventListener('click',()=>opts.onClick(d));
         svg.appendChild(rect);
         if(h>=15&&barW>=20){
           const txtFill=s.k==='pending'?'#ffffff':c.darkTxt;
-          const txt=svgEl('text',{x:cx,y:y1+h/2+3.5,'text-anchor':'middle',fill:txtFill,'font-size':9.5,'font-weight':700,'font-family':'JetBrains Mono, ui-monospace, monospace','pointer-events':'none'});
+          const txt=svgEl('text',{x:cx,y:y1+h/2+3.5,'text-anchor':'middle',fill:txtFill,'font-size':9.5,'font-weight':700,'font-family':'IBM Plex Mono, Pretendard Variable, Pretendard, ui-monospace, monospace','pointer-events':'none'});
           txt.textContent=String(val);
           svg.appendChild(txt);
         }
@@ -1855,7 +2066,7 @@ export function downloadStandaloneHTMLReport(
 
       if(d.total>0){
         const topY=yLeft(d.total)-5;
-        const tLbl=svgEl('text',{x:cx,y:Math.max(11,topY),'text-anchor':'middle',fill:c.axis,'font-size':9.5,'font-weight':600,'font-family':'JetBrains Mono, ui-monospace, monospace','pointer-events':'none'});
+        const tLbl=svgEl('text',{x:cx,y:Math.max(11,topY),'text-anchor':'middle',fill:c.axis,'font-size':9.5,'font-weight':600,'font-family':'IBM Plex Mono, Pretendard Variable, Pretendard, ui-monospace, monospace','pointer-events':'none'});
         tLbl.textContent=String(d.total);
         svg.appendChild(tLbl);
       }
@@ -1878,7 +2089,7 @@ export function downloadStandaloneHTMLReport(
       svg.appendChild(poly);
     }
     pts.forEach(p=>{
-      const dot=svgEl('circle',{cx:p.x,cy:p.y,r:3,fill:c.rate,stroke:c.stroke,'stroke-width':1.2,style:'cursor:pointer','data-tip':(p.d.fullLabel||p.d.label)+'\\n진성률 '+p.d.validRate+'% ('+p.d.valid+'/'+p.d.total+'건)'});
+      const dot=svgEl('circle',{cx:p.x,cy:p.y,r:3,fill:c.rate,stroke:c.stroke,'stroke-width':1.2,style:'cursor:pointer','data-tip':(p.d.fullLabel||p.d.label)+'\\n진성률(전체 대비) '+p.d.validRate+'% ('+p.d.valid+'/'+p.d.total+'건)\\n진성률(확정 건 기준) '+p.d.decidedValidRate+'% ('+p.d.valid+'/'+(p.d.valid+p.d.falseTotal)+'건)'});
       if(opts.onClick)dot.addEventListener('click',()=>opts.onClick(p.d));
       svg.appendChild(dot);
     });
@@ -1902,8 +2113,8 @@ export function downloadStandaloneHTMLReport(
       ]));
     });
     if(withRate){
-      frag.appendChild(el('span',{class:'leg-item',style:'cursor:default'},[
-        el('i',{class:'sw-line'}),'진성률(%)'
+      frag.appendChild(el('span',{class:'leg-item',style:'cursor:default',title:VALID_RATE_ALL_TIP},[
+        el('i',{class:'sw-line'}),'진성률(전체 대비)'
       ]));
     }
     return frag;
@@ -1932,19 +2143,21 @@ export function downloadStandaloneHTMLReport(
     lead.appendChild(document.createTextNode('를 진행했고, 전체 '));
     addB(sc.total.toLocaleString()+'건');
     lead.appendChild(document.createTextNode(' 중 진성 이슈는 '));
-    addB(sc.valid.toLocaleString()+'건('+sc.validRate+'%)');
+    addB(sc.valid.toLocaleString()+'건(전체 대비 '+sc.validRate+'% · 확정 건 기준 '+sc.decidedValidRate+'%)');
     lead.appendChild(document.createTextNode(', 가성 이슈는 '));
-    addB(sc.falseTotal.toLocaleString()+'건('+sc.falseRate+'%)');
+    addB(sc.falseTotal.toLocaleString()+'건(전체 대비 '+sc.falseRate+'%)');
     lead.appendChild(document.createTextNode(', 오픈이슈는 '));
     addB(sc.pending.toLocaleString()+'건');
     lead.appendChild(document.createTextNode('입니다.'));
 
     const sb=document.getElementById('svcBar');
-    sb.textContent='';
-    sb.appendChild(el('button',{type:'button',class:'svc-chip'+(state.service==='__all__'?' active':''),text:'전체',onClick:()=>{state.service='__all__';renderAll();}}));
-    DATA.services.forEach(svc=>{
-      sb.appendChild(el('button',{type:'button',class:'svc-chip'+(state.service===svc?' svc-active':''),text:svc,onClick:()=>{state.service=svc;renderAll();}}));
-    });
+    if(sb){
+      sb.textContent='';
+      sb.appendChild(el('button',{type:'button',class:'svc-chip'+(state.service==='__all__'?' active':''),text:'전체',onClick:()=>{state.service='__all__';renderAll();}}));
+      DATA.services.forEach(svc=>{
+        sb.appendChild(el('button',{type:'button',class:'svc-chip'+(state.service===svc?' svc-active':''),text:svc,onClick:()=>{state.service=svc;renderAll();}}));
+      });
+    }
   }
 
   function renderKpis(sc){
@@ -1953,27 +2166,30 @@ export function downloadStandaloneHTMLReport(
     grid.textContent='';
     comp.textContent='';
     const svcArg=state.service==='__all__'?'':state.service;
+    const kpiTag=OPTS.issueList?'button':'div';
+    const kpiCls=OPTS.issueList?'kpi':'kpi static';
+    const kpiClick=cat=>OPTS.issueList?(()=>jumpToList({svc:svcArg,cat})):null;
 
-    grid.appendChild(el('button',{type:'button',class:'kpi',onClick:()=>jumpToList({svc:svcArg,cat:'all'})},[
+    grid.appendChild(el(kpiTag,{type:OPTS.issueList?'button':null,class:kpiCls,onClick:kpiClick('all')},[
       el('div',{class:'kpi-lbl',text:'전체 이슈 · 차수'}),
       el('div',{class:'kpi-val'},[el('strong',{class:'mono',text:sc.total.toLocaleString()}),el('span',{class:'mono',text:sc.rounds.length+'개 차수'})])
     ]));
 
-    const vSub=sc.hasPri?('높음 이상 '+sc.highValid+'건'+(sc.highOpen>0?' · 남은 '+sc.highOpen+'건':'')):'';
-    grid.appendChild(el('button',{type:'button',class:'kpi',onClick:()=>jumpToList({svc:svcArg,cat:'valid'})},[
+    const vSub=(sc.hasPri?('높음 이상 '+sc.highValid+'건'+(sc.highOpen>0?' · 남은 '+sc.highOpen+'건':'')+' · '):'')+'확정 건 기준 '+sc.decidedValidRate+'%';
+    grid.appendChild(el(kpiTag,{type:OPTS.issueList?'button':null,class:kpiCls,title:VALID_RATE_ALL_TIP+' / '+VALID_RATE_DEC_TIP,onClick:kpiClick('valid')},[
       el('div',{class:'kpi-lbl v',text:'진성 이슈'}),
-      el('div',{class:'kpi-val'},[el('strong',{class:'mono v',text:sc.valid.toLocaleString()}),el('span',{class:'mono',text:sc.validRate+'%'})]),
-      vSub?el('div',{class:'kpi-sub tnum',text:vSub}):null
+      el('div',{class:'kpi-val'},[el('strong',{class:'mono v',text:sc.valid.toLocaleString()}),el('span',{class:'mono',text:'전체 대비 '+sc.validRate+'%'})]),
+      el('div',{class:'kpi-sub tnum',text:vSub})
     ]));
 
     const fSub=sc.topFalse?('최다: '+sc.topFalse.label+' '+sc.topFalse.pct+'%'):'';
-    grid.appendChild(el('button',{type:'button',class:'kpi',onClick:()=>jumpToList({svc:svcArg,cat:'false'})},[
+    grid.appendChild(el(kpiTag,{type:OPTS.issueList?'button':null,class:kpiCls,title:FALSE_RATE_ALL_TIP,onClick:kpiClick('false')},[
       el('div',{class:'kpi-lbl f',text:'가성 이슈'}),
-      el('div',{class:'kpi-val'},[el('strong',{class:'mono f',text:sc.falseTotal.toLocaleString()}),el('span',{class:'mono',text:sc.falseRate+'%'})]),
+      el('div',{class:'kpi-val'},[el('strong',{class:'mono f',text:sc.falseTotal.toLocaleString()}),el('span',{class:'mono',text:'전체 대비 '+sc.falseRate+'%'})]),
       fSub?el('div',{class:'kpi-sub tnum',text:fSub}):null
     ]));
 
-    grid.appendChild(el('button',{type:'button',class:'kpi',onClick:()=>jumpToList({svc:svcArg,cat:'review'})},[
+    grid.appendChild(el(kpiTag,{type:OPTS.issueList?'button':null,class:kpiCls,onClick:kpiClick('review')},[
       el('div',{class:'kpi-lbl r',text:'확인 필요 · 오픈이슈'}),
       el('div',{class:'kpi-val'},[el('strong',{class:'mono r',text:sc.review.toLocaleString()}),el('span',{class:'tnum',text:'오픈이슈 '+sc.pending})])
     ]));
@@ -2014,8 +2230,8 @@ export function downloadStandaloneHTMLReport(
       const leg=el('div',{class:'legend'});
       segs.forEach(s=>{
         const p=pct(s.v,sc.total);
-        bar.appendChild(el('div',{class:'comp-seg',style:'width:'+p+'%;background:'+s.col,'data-tip':s.l+'\\n'+s.v+'건 ('+p+'%)\\n전체 '+sc.total+'건 기준',onClick:()=>jumpToList({svc:svcArg,cat:s.cat})}));
-        leg.appendChild(el('button',{type:'button',class:'leg-item',onClick:()=>jumpToList({svc:svcArg,cat:s.cat})},[
+        bar.appendChild(el('div',{class:'comp-seg',style:'width:'+p+'%;background:'+s.col+(OPTS.issueList?'':';cursor:default'),'data-tip':s.l+'\\n'+s.v+'건 ('+p+'%)\\n전체 '+sc.total+'건 기준',onClick:OPTS.issueList?(()=>jumpToList({svc:svcArg,cat:s.cat})):null}));
+        leg.appendChild(el(OPTS.issueList?'button':'span',{type:OPTS.issueList?'button':null,class:'leg-item',style:OPTS.issueList?null:'cursor:default',onClick:OPTS.issueList?(()=>jumpToList({svc:svcArg,cat:s.cat})):null},[
           el('i',{class:'sw',style:'background:'+s.col}),s.l+' ',el('strong',{class:'mono',text:s.v+'건'}),' ('+p+'%)'
         ]));
       });
@@ -2025,6 +2241,7 @@ export function downloadStandaloneHTMLReport(
   }
 
   function renderMonthlySection(sc){
+    if(!OPTS.monthly||!document.getElementById('modeToggleMonth'))return;
     renderModeToggle(document.getElementById('modeToggleMonth'));
     const ml=document.getElementById('monthLegend');
     ml.textContent='';ml.appendChild(buildLegend(sc,true));
@@ -2056,6 +2273,7 @@ export function downloadStandaloneHTMLReport(
   }
 
   function renderServicesSection(){
+    if(!OPTS.services||!document.getElementById('svcChartWrap'))return;
     const c=getColors();
     const svcAgg=DATA.services.map(svc=>{
       const sl=DATA.issues.filter(i=>i.svc===svc);
@@ -2066,7 +2284,7 @@ export function downloadStandaloneHTMLReport(
       const u=sl.filter(i=>i.cat==='unreproducible').length;
       const rv=sl.filter(i=>i.cat==='review').length;
       const pd=sl.filter(i=>i.cat==='pending').length;
-      return {svc,rounds:rds,total:sl.length,valid:v,falseTotal:d+n+u,duplicate:d,not_bug:n,unreproducible:u,review:rv,pending:pd,validRate:pct(v,sl.length),crit:DATA.serviceCriteria[svc]||''};
+      return {svc,rounds:rds,total:sl.length,valid:v,falseTotal:d+n+u,duplicate:d,not_bug:n,unreproducible:u,review:rv,pending:pd,validRate:pct(v,sl.length),decidedValidRate:pct(v,v+d+n+u),crit:DATA.serviceCriteria[svc]||''};
     }).filter(x=>x.total>0).sort((a,b)=>b.total-a.total);
 
     const sw=document.getElementById('svcChartWrap');sw.textContent='';
@@ -2079,9 +2297,9 @@ export function downloadStandaloneHTMLReport(
         :[{l:'진성 이슈',v:s.valid,col:c.valid},{l:'중복',v:s.duplicate,col:c.duplicate},{l:'이슈아님',v:s.not_bug,col:c.falseTotal},{l:'재현불가',v:s.unreproducible,col:c.unreproducible},{l:'확인 필요',v:s.review,col:c.review},{l:'오픈이슈',v:s.pending,col:c.pending}];
       segs.forEach(sg=>{
         if(sg.v<=0)return;
-        track.appendChild(el('div',{class:'sbar-seg',style:'width:'+(sg.v/maxSvc*100).toFixed(1)+'%;background:'+sg.col,'data-tip':s.svc+'\\n'+sg.l+': '+sg.v+'건 ('+pct(sg.v,s.total)+'%)\\n전체 '+s.total+'건 · 진성률 '+s.validRate+'%'}));
+        track.appendChild(el('div',{class:'sbar-seg',style:'width:'+(sg.v/maxSvc*100).toFixed(1)+'%;background:'+sg.col,'data-tip':s.svc+'\\n'+sg.l+': '+sg.v+'건 ('+pct(sg.v,s.total)+'%)\\n진성률(전체 대비) '+s.validRate+'% · 확정 건 기준 '+s.decidedValidRate+'%'}));
       });
-      const rowTip=s.svc+'\\n전체 '+s.total+'건 · 진성률 '+s.validRate+'%\\n진성 이슈 '+s.valid+' · 가성 이슈 '+s.falseTotal+(s.review?' · 확인 필요 '+s.review:'')+(s.pending?' · 오픈이슈 '+s.pending:'');
+      const rowTip=s.svc+'\\n전체 '+s.total+'건 · 진성률(전체 대비) '+s.validRate+'% · 진성률(확정 건 기준) '+s.decidedValidRate+'%\\n진성 이슈 '+s.valid+' · 가성 이슈 '+s.falseTotal+(s.review?' · 확인 필요 '+s.review:'')+(s.pending?' · 오픈이슈 '+s.pending:'');
       const row=el('div',{class:'sbar-row'+(state.service===s.svc?' selected':''),'data-tip':rowTip,onClick:()=>{state.service=state.service===s.svc?'__all__':s.svc;renderAll();}},[
         el('div',{class:'sbar-name',text:s.svc}),
         track,
@@ -2095,8 +2313,9 @@ export function downloadStandaloneHTMLReport(
     const stw=document.getElementById('svcTableWrap');stw.textContent='';
     const tbl=el('table');
     const htr=el('tr');
-    ['서비스','차수','전체','진성','가성','중복','이슈아님','재현불가','오픈이슈','진성률'].forEach((h,idx)=>{
-      htr.appendChild(el('th',{class:idx===0?'left':idx===3?'c-v':idx===4?'c-f':'',text:h}));
+    ['서비스','차수','전체','진성','가성','중복','이슈아님','재현불가','오픈이슈','진성률(전체 대비)','진성률(확정 건 기준)'].forEach((h,idx)=>{
+      const tip=idx===9?VALID_RATE_ALL_TIP:idx===10?VALID_RATE_DEC_TIP:null;
+      htr.appendChild(el('th',{class:idx===0?'left':idx===3?'c-v':idx===4?'c-f':'',title:tip,text:h}));
     });
     tbl.appendChild(el('thead',null,[htr]));
     const tb=el('tbody');
@@ -2116,6 +2335,7 @@ export function downloadStandaloneHTMLReport(
         el('div',{class:'rate-bar'},[el('div',{style:'width:'+s.validRate+'%;background:'+rateColor(s.validRate)})]),
         el('strong',{class:'mono',style:'min-width:38px;color:'+rateColor(s.validRate),text:s.validRate+'%'})
       ])]));
+      tr.appendChild(el('td',{class:'mono bold',style:'color:'+rateColor(s.decidedValidRate),text:s.decidedValidRate+'%'}));
       tb.appendChild(tr);
     });
     tbl.appendChild(tb);
@@ -2123,6 +2343,7 @@ export function downloadStandaloneHTMLReport(
   }
 
   function renderRoundsSection(sc){
+    if(!OPTS.rounds||!document.getElementById('modeToggleRound'))return;
     renderModeToggle(document.getElementById('modeToggleRound'));
     const rl=document.getElementById('roundLegend');
     rl.textContent='';rl.appendChild(buildLegend(sc,true));
@@ -2137,7 +2358,7 @@ export function downloadStandaloneHTMLReport(
         fullLabel:r.service+' · '+r.name,
         sub:'기간 '+r.periodLabel+' ('+r.businessDays+'영업일)',
         roundId:r.id,service:r.service,
-        total:r.total,valid:r.valid,falseTotal:r.falseTotal,duplicate:r.duplicate,not_bug:r.not_bug,unreproducible:r.unreproducible,review:r.review,pending:r.pending,validRate:r.validRate
+        total:r.total,valid:r.valid,falseTotal:r.falseTotal,duplicate:r.duplicate,not_bug:r.not_bug,unreproducible:r.unreproducible,review:r.review,pending:r.pending,validRate:r.validRate,decidedValidRate:r.decidedValidRate
       }));
       rw.appendChild(buildDualAxisSvg(items,{
         height:268,slotW:42,minW:560,maxBarW:30,
@@ -2147,16 +2368,16 @@ export function downloadStandaloneHTMLReport(
     }
 
     const cw=document.getElementById('roundCardsWrap');cw.textContent='';
-    const svcPalette=['#3b82f6','#10b981','#8b5cf6','#f59e0b','#06b6d4','#f43f5e'];
     const wrap=el('div',{class:'svc-rlist'});
     const visSvcs=state.service==='__all__'?DATA.services:[state.service];
-    visSvcs.forEach((svc,idx)=>{
+    visSvcs.forEach((svc,svcIdx)=>{
       const rds=DATA.rounds.filter(r=>r.service===svc).sort((a,b)=>a.startDate.localeCompare(b.startDate));
       if(!rds.length)return;
-      const accentCol=svcPalette[idx%svcPalette.length];
       const sTot=rds.reduce((a,r)=>a+r.total,0);
       const sVal=rds.reduce((a,r)=>a+r.valid,0);
+      const sFt=rds.reduce((a,r)=>a+r.falseTotal,0);
       const sRate=pct(sVal,sTot);
+      const sDecRate=pct(sVal,sVal+sFt);
       const cards=el('div',{class:'tl-cards'});
       rds.forEach(r=>{
         const bar=el('div',{class:'rbar'});
@@ -2165,25 +2386,26 @@ export function downloadStandaloneHTMLReport(
         if(r.review>0)bar.appendChild(el('div',{style:'width:'+pct(r.review,r.total)+'%;background:var(--review)'}));
         if(r.pending>0)bar.appendChild(el('div',{style:'width:'+pct(r.pending,r.total)+'%;background:var(--pending)'}));
         const tierCol=rateColor(r.validRate);
-        const tip=svc+' · '+r.name+'\\n기간 '+r.periodLabel+' ('+r.businessDays+'영업일)\\n전체 '+r.total+'건 · 진성률 '+r.validRate+'%\\n진성 '+r.valid+' · 중복 '+r.duplicate+' · 이슈아님 '+r.not_bug+' · 재현불가 '+r.unreproducible;
-        cards.appendChild(el('button',{type:'button',class:'rcard',style:'border-top-color:'+tierCol,'data-tip':tip,onClick:()=>jumpToList({svc:svc,rnd:r.id})},[
-          el('div',{class:'rtop'},[el('b',{text:r.name}),el('span',{class:'mono',style:'font-weight:700;color:'+tierCol,text:r.validRate+'%'})]),
-          el('div',{class:'rper mono',text:r.periodLabel}),
+        const tip=svc+' · '+r.name+'\\n기간 '+r.periodLabel+' ('+r.businessDays+'영업일)\\n전체 '+r.total+'건 · 진성률(전체 대비) '+r.validRate+'% · 진성률(확정 건 기준) '+r.decidedValidRate+'%\\n진성 '+r.valid+' · 중복 '+r.duplicate+' · 이슈아님 '+r.not_bug+' · 재현불가 '+r.unreproducible;
+        cards.appendChild(el('button',{type:'button',class:'rcard','data-tip':tip,onClick:()=>jumpToList({svc:svc,rnd:r.id})},[
+          el('div',{class:'rtop'},[el('b',{text:r.name}),el('span',{class:'tnum',style:'font-weight:600;font-size:11px;color:'+tierCol,text:r.validRate+'%'})]),
+          el('div',{class:'rper tnum',text:r.periodLabel}),
           bar,
-          el('div',{class:'rfoot mono'},[el('span',{text:'진성 '+r.valid+'/'+r.total}),el('span',{text:r.businessDays+'일'})])
+          el('div',{class:'rfoot tnum'},[el('span',{text:'진성 '+r.valid+'/'+r.total}),el('span',{text:'확정 '+r.decidedValidRate+'%'})])
         ]));
       });
-      wrap.appendChild(el('div',{class:'svc-rgroup',style:'border-left-color:'+accentCol},[
+      wrap.appendChild(el('section',{class:'svc-rgroup svc-tone-'+(svcIdx%6)},[
         el('div',{class:'svc-rhd'},[
           el('div',{class:'svc-rname'},[
-            el('span',{class:'svc-rdot',style:'background:'+accentCol}),
+            el('span',{class:'svc-rmark','aria-hidden':'true'}),
             el('b',{text:svc}),
-            el('small',{class:'mono',text:rds.length+'개 차수'})
+            el('span',{class:'svc-rcnt tnum',text:rds.length+'개 차수'})
           ]),
-          el('div',{class:'svc-rstats mono'},[
+          el('div',{class:'svc-rstats tnum'},[
             el('span',null,['전체 ',el('strong',{text:sTot})]),
             el('span',null,['진성 ',el('strong',{style:'color:var(--valid)',text:sVal})]),
-            el('span',null,['진성률 ',el('strong',{style:'color:'+rateColor(sRate),text:sRate+'%'})])
+            el('span',{title:VALID_RATE_ALL_TIP},['전체 대비 ',el('strong',{style:'color:'+rateColor(sRate),text:sRate+'%'})]),
+            el('span',{title:VALID_RATE_DEC_TIP},['확정 건 기준 ',el('strong',{style:'color:'+rateColor(sDecRate),text:sDecRate+'%'})])
           ])
         ]),
         cards
@@ -2193,9 +2415,10 @@ export function downloadStandaloneHTMLReport(
   }
 
   function renderHeatmapSection(){
+    if(!OPTS.heatmap||!document.getElementById('heatModeCtrl'))return;
     const hmc=document.getElementById('heatModeCtrl');hmc.textContent='';
-    [{id:'validRate',l:'진성률'},{id:'valid',l:'진성'},{id:'falseTotal',l:'가성'},{id:'total',l:'전체'}].forEach(o=>{
-      hmc.appendChild(el('button',{type:'button',class:'seg-btn'+(state.heatMode===o.id?' active':''),text:o.l,onClick:()=>{state.heatMode=o.id;renderHeatmapSection();}}));
+    [{id:'validRate',l:'진성률(전체 대비)'},{id:'valid',l:'진성'},{id:'falseTotal',l:'가성'},{id:'total',l:'전체'}].forEach(o=>{
+      hmc.appendChild(el('button',{type:'button',class:'seg-btn'+(state.heatMode===o.id?' active':''),title:o.id==='validRate'?VALID_RATE_ALL_TIP:null,text:o.l,onClick:()=>{state.heatMode=o.id;renderHeatmapSection();}}));
     });
     const hl=document.getElementById('heatLegend');hl.textContent='';
     if(state.heatMode==='validRate'){
@@ -2215,7 +2438,7 @@ export function downloadStandaloneHTMLReport(
         if(!sl.length)return;
         const v=sl.filter(i=>i.cat==='valid').length;
         const ft=sl.filter(i=>FALSE_CATS.has(i.cat)).length;
-        const cell={total:sl.length,valid:v,falseTotal:ft,validRate:pct(v,sl.length)};
+        const cell={total:sl.length,valid:v,falseTotal:ft,validRate:pct(v,sl.length),decidedValidRate:pct(v,v+ft)};
         lookup.set(svc+'::'+mon,cell);
         if(state.heatMode!=='validRate'&&cell[state.heatMode]>maxVal)maxVal=cell[state.heatMode];
       });
@@ -2245,10 +2468,10 @@ export function downloadStandaloneHTMLReport(
         let bg='transparent';
         if(state.heatMode==='validRate')bg=val>=75?'var(--h-good)':val>=55?'var(--h-ok)':val>=35?'var(--h-warn)':'var(--h-bad)';
         else{
-          const a=(isDark()?0.12:0.08)+(val/maxVal)*(isDark()?0.38:0.28);
-          bg=state.heatMode==='falseTotal'?'rgba(225,29,72,'+a.toFixed(2)+')':state.heatMode==='valid'?'rgba(5,150,105,'+a.toFixed(2)+')':'rgba(37,99,235,'+a.toFixed(2)+')';
+          const a=(isDark()?0.08:0.05)+(val/maxVal)*(isDark()?0.22:0.18);
+          bg=state.heatMode==='falseTotal'?'rgba(184,74,94,'+a.toFixed(2)+')':state.heatMode==='valid'?'rgba(47,133,109,'+a.toFixed(2)+')':'rgba(51,92,133,'+a.toFixed(2)+')';
         }
-        const tip=svc+' · '+m.slice(0,4)+'년 '+Number(m.slice(5))+'월\\n진성률 '+cell.validRate+'% (진성 '+cell.valid+' / 전체 '+cell.total+'건)\\n가성 '+cell.falseTotal+'건';
+        const tip=svc+' · '+m.slice(0,4)+'년 '+Number(m.slice(5))+'월\\n진성률(전체 대비) '+cell.validRate+'% ('+cell.valid+'/'+cell.total+'건)\\n진성률(확정 건 기준) '+cell.decidedValidRate+'% ('+cell.valid+'/'+(cell.valid+cell.falseTotal)+'건)\\n가성 '+cell.falseTotal+'건';
         tr.appendChild(el('td',{style:'padding:4px'},[
           el('button',{type:'button',class:'h-cell',style:'background:'+bg,'data-tip':tip,onClick:()=>jumpToList({svc:svc,mon:m})},[
             el('div',{class:'h-pct mono',text:state.heatMode==='validRate'?val+'%':val+'건'}),
@@ -2292,7 +2515,7 @@ export function downloadStandaloneHTMLReport(
     });
     const rows=[...map.values()].map(a=>({
       label:a.label,svcs:[...a.svcs],total:a.total,valid:a.valid,falseTotal:a.falseTotal,review:a.review,pending:a.pending,
-      validRate:pct(a.valid,a.total),share:pct(a.total,totalW),
+      validRate:pct(a.valid,a.total),decidedValidRate:pct(a.valid,a.valid+a.falseTotal),share:pct(a.total,totalW),
       avgLead:a.leadCnt?rnd1(a.leadSum/a.leadCnt):null,isUn:a.label==='(미지정)'
     }));
     if(dim==='pri'){
@@ -2321,9 +2544,12 @@ export function downloadStandaloneHTMLReport(
   }
 
   function renderBreakdown(sc){
+    if(!OPTS.breakdown||!document.getElementById('dimTabs'))return;
     const candidates=[
-      {id:'asg',l:'담당자'},{id:'pri',l:'우선순위'},{id:'type',l:'이슈 유형'},
-      {id:'comp',l:'구성 요소'},{id:'lbl',l:'레이블'},{id:'rep',l:'보고자'}
+      ...(OPTS.assignee?[{id:'asg',l:'담당자'}]:[]),
+      {id:'pri',l:'우선순위'},{id:'type',l:'이슈 유형'},
+      {id:'comp',l:'구성 요소'},{id:'lbl',l:'레이블'},
+      ...(OPTS.assignee?[{id:'rep',l:'보고자'}]:[])
     ].filter(c=>sc.issues.some(it=>extractDimVals(it,c.id).some(v=>v&&v!=='(미지정)')));
     if(sc.reasons.length>0)candidates.push({id:'reasons',l:'가성 사유'});
     if(!candidates.some(c=>c.id===state.dim))state.dim=candidates[0]?candidates[0].id:'reasons';
@@ -2360,8 +2586,8 @@ export function downloadStandaloneHTMLReport(
     }
     const effScope=canSvcSplit?state.dimScope:'all';
     if(state.dim!=='pri'){
-      [{id:'total',l:'전체순'},{id:'valid',l:'진성순'},{id:'validRate',l:'진성률순'}].forEach(o=>{
-        dr.appendChild(el('button',{type:'button',class:'sort-pill'+(state.dimSort===o.id?' active':''),text:o.l,onClick:()=>{state.dimSort=o.id;renderBreakdown(sc);}}));
+      [{id:'total',l:'전체순'},{id:'valid',l:'진성순'},{id:'validRate',l:'진성률(전체 대비)순'}].forEach(o=>{
+        dr.appendChild(el('button',{type:'button',class:'sort-pill'+(state.dimSort===o.id?' active':''),title:o.id==='validRate'?VALID_RATE_ALL_TIP:null,text:o.l,onClick:()=>{state.dimSort=o.id;renderBreakdown(sc);}}));
       });
     }
 
@@ -2384,7 +2610,8 @@ export function downloadStandaloneHTMLReport(
       headTr.appendChild(el('th',{class:'c-v',text:'진성'}));
       headTr.appendChild(el('th',{class:'c-f',text:'가성'}));
       headTr.appendChild(el('th',{text:'미해결'}));
-      headTr.appendChild(el('th',{text:'진성률'}));
+      headTr.appendChild(el('th',{title:VALID_RATE_ALL_TIP,text:'진성률(전체 대비)'}));
+      headTr.appendChild(el('th',{title:VALID_RATE_DEC_TIP,text:'진성률(확정 건 기준)'}));
       if(hasLead)headTr.appendChild(el('th',{text:'처리일'}));
       tbl.appendChild(el('thead',null,[headTr]));
 
@@ -2401,6 +2628,7 @@ export function downloadStandaloneHTMLReport(
         tr.appendChild(el('td',{class:'mono '+(r.falseTotal?'c-f':'c-z'),text:r.falseTotal}));
         tr.appendChild(el('td',{class:'mono '+(open?'c-r':'c-z'),text:open}));
         tr.appendChild(el('td',{class:'mono bold',style:'color:'+rateColor(r.validRate),text:r.validRate+'%'}));
+        tr.appendChild(el('td',{class:'mono bold',style:'color:'+rateColor(r.decidedValidRate),text:r.decidedValidRate+'%'}));
         if(hasLead)tr.appendChild(el('td',{class:'mono c-m',text:r.avgLead!==null?r.avgLead+'일':'—'}));
         tb.appendChild(tr);
       });
@@ -2413,19 +2641,21 @@ export function downloadStandaloneHTMLReport(
         if(!sl.length)return;
         const rows=aggregateDim(sl,state.dim,state.dimSort);
         const v=sl.filter(i=>i.cat==='valid').length;
+        const ft=sl.filter(i=>FALSE_CATS.has(i.cat)).length;
         const vr=pct(v,sl.length);
+        const dvr=pct(v,v+ft);
         const maxT=Math.max(1,...rows.map(x=>x.total));
         const box=el('div',{class:'svc-box'});
         box.appendChild(el('div',{class:'svc-box-hd'},[
           el('b',{text:svc}),
-          el('span',{class:'mono c-m'},[sl.length+'건 · 진성률 ',el('strong',{style:'color:'+rateColor(vr),text:vr+'%'})])
+          el('span',{class:'mono c-m',title:VALID_RATE_ALL_TIP+' / '+VALID_RATE_DEC_TIP},[sl.length+'건 · 전체 대비 ',el('strong',{style:'color:'+rateColor(vr),text:vr+'%'}),' · 확정 ',el('strong',{style:'color:'+rateColor(dvr),text:dvr+'%'})])
         ]));
         rows.slice(0,6).forEach(r=>{
           const mRow=el('button',{type:'button',class:'mini-row',onClick:()=>{if(!r.isUn)jumpToList({svc:svc,q:r.label});}},[
             state.dim!=='pri'?el('span',{class:'mini-rank mono'+(r.rank===1?' top':''),text:r.rank>0?r.rank:'—'}):null,
             el('span',{class:'mini-lbl',text:r.label}),
             el('div',{style:'flex:1'},[renderDimBar(r,maxT)]),
-            el('span',{class:'mini-stat mono'},[r.valid+'/'+r.total+' ',el('strong',{style:'color:'+rateColor(r.validRate),text:r.validRate+'%'})])
+            el('span',{class:'mini-stat mono',title:VALID_RATE_ALL_TIP+' / '+VALID_RATE_DEC_TIP},[r.valid+'/'+r.total+' ',el('strong',{style:'color:'+rateColor(r.validRate),text:r.validRate+'%'}),' ('+r.decidedValidRate+'%)'])
           ]);
           box.appendChild(mRow);
         });
@@ -2436,6 +2666,7 @@ export function downloadStandaloneHTMLReport(
   }
 
   function renderRoundsTable(sc){
+    if(!OPTS.roundTable||!document.getElementById('roundTblMeta'))return;
     document.getElementById('roundTblMeta').textContent=sc.rounds.length+'개 차수';
     const rg=document.getElementById('roundGroupCtrl');rg.textContent='';
     [{id:'service',l:'서비스별'},{id:'month',l:'월별'},{id:'flat',l:'시간순'}].forEach(o=>{
@@ -2448,8 +2679,9 @@ export function downloadStandaloneHTMLReport(
     const head=el('tr');
     head.appendChild(el('th',{class:'left',text:state.roundGroup==='service'?'서비스 / 차수':state.roundGroup==='month'?'월 / 서비스 · 차수':'서비스'}));
     if(state.roundGroup==='flat')head.appendChild(el('th',{class:'left',text:'차수'}));
-    ['기간','영업일','전체','진성 이슈','중복','이슈아님','재현불가','가성 합계','확인 필요','오픈이슈','진성률'].forEach((h,idx)=>{
-      head.appendChild(el('th',{class:idx===0?'left':idx===3?'c-v':idx===7?'c-f':idx===8?'c-r':'',text:h}));
+    ['기간','영업일','전체','진성 이슈','중복','이슈아님','재현불가','가성 합계','확인 필요','오픈이슈','진성률(전체 대비)','진성률(확정 건 기준)'].forEach((h,idx)=>{
+      const tip=idx===10?VALID_RATE_ALL_TIP:idx===11?VALID_RATE_DEC_TIP:null;
+      head.appendChild(el('th',{class:idx===0?'left':idx===3?'c-v':idx===7?'c-f':idx===8?'c-r':'',title:tip,text:h}));
     });
     tbl.appendChild(el('thead',null,[head]));
     const tb=el('tbody');
@@ -2482,6 +2714,7 @@ export function downloadStandaloneHTMLReport(
       tr.appendChild(numTd(r.review,'c-r bold'));
       tr.appendChild(numTd(r.pending,'c-m'));
       tr.appendChild(rateTd(r.validRate));
+      tr.appendChild(el('td',{class:'mono bold',style:'color:'+rateColor(r.decidedValidRate),text:r.decidedValidRate+'%'}));
       tb.appendChild(tr);
     };
 
@@ -2515,6 +2748,7 @@ export function downloadStandaloneHTMLReport(
         const pd=items.reduce((a,x)=>a+x.pending,0);
         const bd=items.reduce((a,x)=>a+x.businessDays,0);
         const vr=pct(v,tot);
+        const dvr=pct(v,v+ft);
         const lbl=state.roundGroup==='month'&&k.length===7?(k.slice(0,4)+'년 '+Number(k.slice(5))+'월'):k;
         const span=items.length?items[0].periodLabel.split('~')[0].trim()+' ~ '+items[items.length-1].periodLabel.split('~').slice(-1)[0].trim():'-';
         const expanded=isExp(k);
@@ -2535,6 +2769,7 @@ export function downloadStandaloneHTMLReport(
         gtr.appendChild(numTd(rv,'c-r bold'));
         gtr.appendChild(numTd(pd,'c-m'));
         gtr.appendChild(rateTd(vr));
+        gtr.appendChild(el('td',{class:'mono bold',style:'color:'+rateColor(dvr),text:dvr+'%'}));
         tb.appendChild(gtr);
         if(expanded)items.forEach(r=>addRoundRow(r,true,state.roundGroup==='month'));
       });
@@ -2544,6 +2779,7 @@ export function downloadStandaloneHTMLReport(
   }
 
   function renderList(){
+    if(!OPTS.issueList||!document.getElementById('listCatTabs'))return;
     const ct=document.getElementById('listCatTabs');ct.textContent='';
     const cnt=cat=>cat==='all'?DATA.issues.length:cat==='false'?DATA.issues.filter(i=>FALSE_CATS.has(i.cat)).length:DATA.issues.filter(i=>i.cat===cat).length;
     [
@@ -2584,7 +2820,11 @@ export function downloadStandaloneHTMLReport(
       if(state.listCat!=='all'&&state.listCat!=='false'&&i.cat!==state.listCat)return false;
       if(state.listHi&&!i.hi)return false;
       if(q){
-        const hay=[i.key,i.sum,i.svc,i.rname,i.asg,i.rep,i.pri,i.st,i.res,i.trace,i.lbl,i.comp].join(' ').toLowerCase();
+        const parts=[i.key,i.sum,i.svc,i.rname,i.pri,i.lbl,i.comp];
+        if(OPTS.assignee){parts.push(i.asg,i.rep);}
+        if(OPTS.statusRes){parts.push(i.st,i.res);}
+        if(OPTS.decisionTrace){parts.push(i.trace);}
+        const hay=parts.join(' ').toLowerCase();
         if(!hay.includes(q))return false;
       }
       return true;
@@ -2595,7 +2835,10 @@ export function downloadStandaloneHTMLReport(
     if(!list.length){wrap.appendChild(el('div',{class:'empty-state',text:'해당 조건의 이슈가 없습니다.'}));return;}
     const tbl=el('table');
     const htr=el('tr');
-    ['서비스','차수','기준일','Key','분류','제목','담당 · 우선순위','상태 / 해결책','판정 근거'].forEach(h=>htr.appendChild(el('th',{class:'left',text:h})));
+    const headers=['서비스','차수','기준일','Key','분류','제목',OPTS.assignee?'담당 · 우선순위':'우선순위'];
+    if(OPTS.statusRes)headers.push('상태 / 해결책');
+    if(OPTS.decisionTrace)headers.push('판정 근거');
+    headers.forEach(h=>htr.appendChild(el('th',{class:'left',text:h})));
     tbl.appendChild(el('thead',null,[htr]));
     const tb=el('tbody');
     list.forEach(i=>{
@@ -2604,12 +2847,20 @@ export function downloadStandaloneHTMLReport(
       tr.appendChild(el('td',{class:'left bold',text:i.svc}));
       tr.appendChild(el('td',{class:'left',style:'color:var(--accent);font-weight:500',text:i.rname}));
       tr.appendChild(el('td',{class:'left mono c-m',text:i.day}));
-      tr.appendChild(el('td',{class:'left mono bold'},[el('a',{class:'key-link',href:'https://naver.com/'+encodeURIComponent(String(i.key).trim()),target:'_blank',rel:'noopener noreferrer',text:i.key})]));
+      tr.appendChild(el('td',{class:'left mono bold'},[
+        OPTS.issueLinks&&DATA.meta.issueBaseUrl
+          ?el('a',{class:'key-link',href:DATA.meta.issueBaseUrl+encodeURIComponent(String(i.key).trim()),target:'_blank',rel:'noopener noreferrer',text:i.key})
+          :document.createTextNode(String(i.key))
+      ]));
       tr.appendChild(el('td',{class:'left',style:'color:'+catCol+';font-weight:700'},[CAT_LABEL[i.cat]||i.cat,i.ovr?el('span',{class:'ovr-tag',text:'수동'}):null]));
-      tr.appendChild(el('td',{class:'left',style:'max-width:260px;overflow:hidden;text-overflow:ellipsis'},[i.sum,i.revNote?el('div',{style:'font-size:10px;color:var(--review)',text:i.revNote}):null]));
-      tr.appendChild(el('td',{class:'left'},[i.asg||'—',i.pri?el('span',{style:'color:'+(i.hi?'var(--false)':'var(--muted)')+';font-weight:'+(i.hi?'600':'400'),text:' · '+i.pri}):null]));
-      tr.appendChild(el('td',{class:'left c-m',text:(i.st||'-')+' / '+(i.res||'(빈값)')}));
-      tr.appendChild(el('td',{class:'left c-m',style:'max-width:220px;overflow:hidden;text-overflow:ellipsis',text:i.trace}));
+      tr.appendChild(el('td',{class:'left',style:'max-width:260px;overflow:hidden;text-overflow:ellipsis'},[i.sum,(OPTS.decisionTrace&&i.revNote)?el('div',{style:'font-size:10px;color:var(--review)',text:i.revNote}):null]));
+      if(OPTS.assignee){
+        tr.appendChild(el('td',{class:'left'},[i.asg||'—',i.pri?el('span',{style:'color:'+(i.hi?'var(--false)':'var(--muted)')+';font-weight:'+(i.hi?'600':'400'),text:' · '+i.pri}):null]));
+      }else{
+        tr.appendChild(el('td',{class:'left'},[i.pri?el('span',{style:'color:'+(i.hi?'var(--false)':'var(--muted)')+';font-weight:'+(i.hi?'600':'400'),text:i.pri}):'—']));
+      }
+      if(OPTS.statusRes)tr.appendChild(el('td',{class:'left c-m',text:(i.st||'-')+' / '+(i.res||'(빈값)')}));
+      if(OPTS.decisionTrace)tr.appendChild(el('td',{class:'left c-m',style:'max-width:220px;overflow:hidden;text-overflow:ellipsis',text:i.trace}));
       tb.appendChild(tr);
     });
     tbl.appendChild(tb);
@@ -2630,17 +2881,26 @@ export function downloadStandaloneHTMLReport(
   }
 
   // Controls
-  document.getElementById('themeBtn').addEventListener('click',function(){
-    const dark=document.documentElement.classList.toggle('dark');
-    this.textContent=dark?'라이트 모드':'다크 모드';
-    renderAll();
-  });
-  document.getElementById('printBtn').addEventListener('click',()=>window.print());
-  document.getElementById('fltQ').addEventListener('input',e=>{state.listQ=e.target.value;renderList();});
-  document.getElementById('fltSvc').addEventListener('change',e=>{state.listSvc=e.target.value;state.listRnd='';renderList();});
-  document.getElementById('fltRnd').addEventListener('change',e=>{state.listRnd=e.target.value;renderList();});
-  document.getElementById('fltMon').addEventListener('change',e=>{state.listMon=e.target.value;renderList();});
-  document.getElementById('fltHi').addEventListener('change',e=>{state.listHi=e.target.checked;renderList();});
+  const themeBtn=document.getElementById('themeBtn');
+  if(themeBtn){
+    themeBtn.addEventListener('click',function(){
+      const dark=document.documentElement.classList.toggle('dark');
+      this.textContent=dark?'라이트 모드':'다크 모드';
+      renderAll();
+    });
+  }
+  const printBtn=document.getElementById('printBtn');
+  if(printBtn)printBtn.addEventListener('click',()=>window.print());
+  const fltQ=document.getElementById('fltQ');
+  if(fltQ)fltQ.addEventListener('input',e=>{state.listQ=e.target.value;renderList();});
+  const fltSvc=document.getElementById('fltSvc');
+  if(fltSvc)fltSvc.addEventListener('change',e=>{state.listSvc=e.target.value;state.listRnd='';renderList();});
+  const fltRnd=document.getElementById('fltRnd');
+  if(fltRnd)fltRnd.addEventListener('change',e=>{state.listRnd=e.target.value;renderList();});
+  const fltMon=document.getElementById('fltMon');
+  if(fltMon)fltMon.addEventListener('change',e=>{state.listMon=e.target.value;renderList();});
+  const fltHi=document.getElementById('fltHi');
+  if(fltHi)fltHi.addEventListener('change',e=>{state.listHi=e.target.checked;renderList();});
 
   // Scroll spy for sticky quick-jump navigation bar
   const jumpLinks=[...document.querySelectorAll('.jump-link')];
@@ -2648,6 +2908,7 @@ export function downloadStandaloneHTMLReport(
   let spyTick=false;
   function updateSpy(){
     spyTick=false;
+    if(!secEls.length)return;
     const y=window.scrollY+110;
     let activeId=secEls[0]?secEls[0].id:'';
     for(const s of secEls){
@@ -2658,7 +2919,7 @@ export function downloadStandaloneHTMLReport(
       a.classList.toggle('active',a.getAttribute('href')==='#'+activeId);
     });
   }
-  window.addEventListener('scroll',()=>{if(!spyTick){spyTick=true;requestAnimationFrame(updateSpy);}},{passive:true});
+  if(jumpLinks.length)window.addEventListener('scroll',()=>{if(!spyTick){spyTick=true;requestAnimationFrame(updateSpy);}},{passive:true});
 
   // Floating cursor-tracking tooltip
   const tip=document.getElementById('jl-tip');
@@ -2703,9 +2964,28 @@ export function downloadStandaloneHTMLReport(
 
   const svcFileSuffix =
     scopeService && scopeService !== '__all__' ? `_${sanitizeFilenameToken(scopeService)}` : '';
-  downloadBlob(
-    new Blob([html], { type: 'text/html;charset=utf-8;' }),
-    `jira_qa_report${svcFileSuffix}_${fromMonth}_${toMonth}.html`
+  return {
+    html,
+    filename: `jira_qa_report${svcFileSuffix}_${fromMonth}_${toMonth}.html`,
+  };
+}
+
+export function downloadStandaloneHTMLReport(
+  rawResult: AnalysisResult,
+  fromMonth: string,
+  toMonth: string,
+  theme: 'dark' | 'light' = 'dark',
+  scopeService?: string,
+  options?: Partial<HtmlExportOptions>
+) {
+  const { html, filename } = buildStandaloneHTMLReport(
+    rawResult,
+    fromMonth,
+    toMonth,
+    theme,
+    scopeService,
+    options
   );
+  downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8;' }), filename);
 }
 

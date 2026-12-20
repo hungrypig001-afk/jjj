@@ -38,6 +38,7 @@ import {
 } from '../types/jira';
 import {
   buildMarkdownReport,
+  DEFAULT_HTML_EXPORT_OPTIONS,
   downloadDetailedIssuesCSV,
   downloadDetailedIssuesXLSX,
   downloadFilteredIssuesXLSX,
@@ -50,6 +51,8 @@ import {
   downloadSummaryXLSX,
   downloadUnifiedReportXLSX,
   filterResultByService,
+  HTML_EXPORT_PRESETS,
+  HtmlExportOptions,
 } from '../utils/exporter';
 import {
   buildDimensionStats,
@@ -80,6 +83,10 @@ type SortKey = 'day' | 'month' | 'roundName' | 'service' | 'key' | 'category';
 type SummaryView = 'overview' | 'breakdown' | 'rounds' | 'monthly';
 type BreakdownTabId = DimensionKey | 'reasons';
 
+const VALID_RATE_ALL_TIP = '전체 대비 = 진성 ÷ 전체 (오픈이슈·확인 필요 포함)';
+const VALID_RATE_DECIDED_TIP = '확정 건 기준 = 진성 ÷ (진성+가성). 오픈이슈와 확인 필요는 확정 건에서 제외.';
+const FALSE_RATE_ALL_TIP = '전체 대비 = 가성 ÷ 전체 (오픈이슈·확인 필요 포함)';
+
 const VERDICT_SELECT_OPTIONS: IssueCategory[] = [
   'valid',
   'duplicate',
@@ -91,17 +98,17 @@ const VERDICT_SELECT_OPTIONS: IssueCategory[] = [
 
 const SELECT_TONE_CLASS: Record<IssueCategory, string> = {
   valid:
-    'border-emerald-300 dark:border-emerald-700/70 bg-emerald-50 dark:bg-[#0e241d] text-emerald-800 dark:text-emerald-300',
+    'border-[#2f856d]/35 bg-[#2f856d]/[0.06] text-[#246956] dark:border-[#4fa88d]/35 dark:bg-[#4fa88d]/[0.08] dark:text-[#7ac0a9]',
   duplicate:
-    'border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-[#241c0d] text-amber-800 dark:text-amber-300',
+    'border-[#b07b3a]/35 bg-[#b07b3a]/[0.06] text-[#875c28] dark:border-[#c49a5c]/35 dark:bg-[#c49a5c]/[0.08] dark:text-[#d4b078]',
   not_bug:
-    'border-rose-300 dark:border-rose-700/70 bg-rose-50 dark:bg-[#281219] text-rose-800 dark:text-rose-300',
+    'border-[#b84a5e]/35 bg-[#b84a5e]/[0.06] text-[#923848] dark:border-[#c96e7d]/35 dark:bg-[#c96e7d]/[0.08] dark:text-[#d88d99]',
   unreproducible:
-    'border-violet-300 dark:border-violet-700/70 bg-violet-50 dark:bg-[#1e142d] text-violet-800 dark:text-violet-300',
+    'border-[#6e639e]/35 bg-[#6e639e]/[0.06] text-[#554c7c] dark:border-[#9187b8]/35 dark:bg-[#9187b8]/[0.08] dark:text-[#aca3cb]',
   review:
-    'border-orange-300 dark:border-orange-700/70 bg-orange-50 dark:bg-[#29180b] text-orange-800 dark:text-orange-300',
+    'border-[#b86b3a]/35 bg-[#b86b3a]/[0.06] text-[#8c4f27] dark:border-[#c9885c]/35 dark:bg-[#c9885c]/[0.08] dark:text-[#d69f78]',
   pending:
-    'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
+    'border-slate-300 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300',
 };
 
 export const StepResultsView: React.FC<StepResultsViewProps> = ({
@@ -120,6 +127,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
   const [selectedService, setSelectedService] = useState<string>('__all__');
   const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>('validRate');
   const [barDetailMode, setBarDetailMode] = useState<'simple' | 'detail'>('simple');
+  const [rateMetric, setRateMetric] = useState<'validRate' | 'decidedValidRate'>('validRate');
   const [breakdownTab, setBreakdownTab] = useState<BreakdownTabId>('assignee');
   const [breakdownScope, setBreakdownScope] = useState<'all' | 'byService'>('all');
   const [breakdownSort, setBreakdownSort] = useState<DimensionSort>('total');
@@ -139,6 +147,20 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
   const [showCriteriaGuide, setShowCriteriaGuide] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
   const [exportScope, setExportScope] = useState<string>('__all__');
+  const [htmlOptions, setHtmlOptions] = useState<HtmlExportOptions>(() => ({
+    ...DEFAULT_HTML_EXPORT_OPTIONS,
+  }));
+
+  const updateHtmlOption = <K extends keyof HtmlExportOptions>(
+    key: K,
+    value: HtmlExportOptions[K]
+  ) => {
+    setHtmlOptions((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const applyHtmlPreset = (preset: 'full' | 'summary' | 'external') => {
+    setHtmlOptions({ ...DEFAULT_HTML_EXPORT_OPTIONS, ...HTML_EXPORT_PRESETS[preset] });
+  };
 
   const effectiveExportScope =
     exportScope === '__all__' || !result.services.includes(exportScope) ? '__all__' : exportScope;
@@ -280,6 +302,8 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     const total = active.length;
     const falseTotal = duplicate + not_bug + unreproducible;
     const validRate = total > 0 ? Math.round((valid / total) * 1000) / 10 : 0;
+    const decidedTotal = valid + falseTotal;
+    const decidedValidRate = decidedTotal > 0 ? Math.round((valid / decidedTotal) * 1000) / 10 : 0;
     const falseRate = total > 0 ? Math.round((falseTotal / total) * 1000) / 10 : 0;
 
     const rounds =
@@ -309,6 +333,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
         review: mr,
         pending: mp,
         validRate: mt > 0 ? Math.round((mv / mt) * 1000) / 10 : 0,
+        decidedValidRate: mv + mf > 0 ? Math.round((mv / (mv + mf)) * 1000) / 10 : 0,
       };
     });
 
@@ -326,6 +351,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
       review: r.review,
       pending: r.pending,
       validRate: r.validRate,
+      decidedValidRate: r.decidedValidRate,
     }));
 
     const reasonMap = new Map<string, { category: IssueCategory; count: number }>();
@@ -365,6 +391,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
       review,
       pending,
       validRate,
+      decidedValidRate,
       falseRate,
       monthly,
       rounds,
@@ -381,11 +408,11 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
   const compositionData = useMemo(
     () =>
       [
-        { name: '진성 이슈', value: scoped.valid, color: isDark ? '#34d399' : '#059669', cat: 'valid' as IssueCategory },
-        { name: '중복', value: scoped.duplicate, color: isDark ? '#fbbf24' : '#d97706', cat: 'duplicate' as IssueCategory },
-        { name: '이슈아님', value: scoped.not_bug, color: isDark ? '#fb7185' : '#e11d48', cat: 'not_bug' as IssueCategory },
-        { name: '재현불가', value: scoped.unreproducible, color: isDark ? '#a78bfa' : '#7c3aed', cat: 'unreproducible' as IssueCategory },
-        { name: '확인 필요', value: scoped.review, color: isDark ? '#fb923c' : '#ea580c', cat: 'review' as IssueCategory },
+        { name: '진성 이슈', value: scoped.valid, color: isDark ? '#4fa88d' : '#2f856d', cat: 'valid' as IssueCategory },
+        { name: '중복', value: scoped.duplicate, color: isDark ? '#c49a5c' : '#b07b3a', cat: 'duplicate' as IssueCategory },
+        { name: '이슈아님', value: scoped.not_bug, color: isDark ? '#c96e7d' : '#b84a5e', cat: 'not_bug' as IssueCategory },
+        { name: '재현불가', value: scoped.unreproducible, color: isDark ? '#9187b8' : '#6e639e', cat: 'unreproducible' as IssueCategory },
+        { name: '확인 필요', value: scoped.review, color: isDark ? '#c9885c' : '#b86b3a', cat: 'review' as IssueCategory },
         { name: '오픈이슈', value: scoped.pending, color: isDark ? '#64748b' : '#94a3b8', cat: 'pending' as IssueCategory },
       ].filter((d) => d.value > 0),
     [scoped, isDark]
@@ -478,6 +505,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
             review,
             pending,
             validRate: total > 0 ? Math.round((valid / total) * 1000) / 10 : 0,
+            decidedValidRate: valid + falseTotal > 0 ? Math.round((valid / (valid + falseTotal)) * 1000) / 10 : 0,
             items: sorted,
           };
         });
@@ -522,6 +550,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
           review,
           pending,
           validRate: total > 0 ? Math.round((valid / total) * 1000) / 10 : 0,
+          decidedValidRate: valid + falseTotal > 0 ? Math.round((valid / (valid + falseTotal)) * 1000) / 10 : 0,
           items: sorted,
         };
       });
@@ -554,17 +583,17 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     n > 0 ? activeClass : 'text-slate-300 dark:text-slate-600';
 
   const getRateBarClass = (rate: number) => {
-    if (rate >= 75) return 'bg-emerald-500';
-    if (rate >= 55) return 'bg-blue-500';
-    if (rate >= 35) return 'bg-amber-500';
-    return 'bg-rose-500';
+    if (rate >= 75) return 'bg-[#2f856d] dark:bg-[#4fa88d]';
+    if (rate >= 55) return 'bg-[#335c85] dark:bg-[#6d9bc4]';
+    if (rate >= 35) return 'bg-[#b07b3a] dark:bg-[#c49a5c]';
+    return 'bg-[#b84a5e] dark:bg-[#c96e7d]';
   };
 
   const getRateTextClass = (rate: number) => {
-    if (rate >= 75) return 'text-emerald-700 dark:text-emerald-400';
-    if (rate >= 55) return 'text-blue-700 dark:text-blue-400';
-    if (rate >= 35) return 'text-amber-700 dark:text-amber-400';
-    return 'text-rose-700 dark:text-rose-400';
+    if (rate >= 75) return 'text-[#246956] dark:text-[#7ac0a9]';
+    if (rate >= 55) return 'text-[#2b4d70] dark:text-[#89b2d6]';
+    if (rate >= 35) return 'text-[#875c28] dark:text-[#d4b078]';
+    return 'text-[#923848] dark:text-[#d88d99]';
   };
 
   const formatMonthHeader = (m: string) => {
@@ -600,7 +629,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
         <div className="space-y-1">
           {payload.map((entry, idx) => {
             const val = typeof entry.value === 'number' ? entry.value : Number(entry.value ?? 0);
-            const isRate = entry.dataKey === 'validRate';
+            const isRate = entry.dataKey === 'validRate' || entry.dataKey === 'decidedValidRate';
             if (!isRate && val === 0) return null;
             const share = !isRate && total > 0 ? Math.round((val / total) * 1000) / 10 : 0;
             const keyStr =
@@ -632,13 +661,19 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     const row = payload[0]?.payload ?? {};
     const total = typeof row.total === 'number' ? row.total : 0;
     const validRate = typeof row.validRate === 'number' ? row.validRate : 0;
+    const decidedValidRate = typeof row.decidedValidRate === 'number' ? row.decidedValidRate : 0;
     return (
-      <div className="min-w-[175px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
-        <div className="border-b border-slate-100 dark:border-slate-800 pb-1 mb-1.5 flex items-baseline justify-between gap-3">
-          <span className="font-bold text-slate-900 dark:text-slate-100">{String(label ?? '')}</span>
-          <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
-            {validRate}%
-          </span>
+      <div className="min-w-[185px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
+        <div className="border-b border-slate-100 dark:border-slate-800 pb-1 mb-1.5 flex flex-col gap-0.5">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-bold text-slate-900 dark:text-slate-100">{String(label ?? '')}</span>
+            <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+              전체 대비 {validRate}%
+            </span>
+          </div>
+          <div className="text-right font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+            확정 건 기준 {decidedValidRate}%
+          </div>
         </div>
         <div className="space-y-1">
           {payload.map((entry, idx) => {
@@ -687,18 +722,18 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     if (!hasData) return {};
     if (heatmapMode === 'validRate') {
       if (val >= 75)
-        return { backgroundColor: isDark ? 'rgba(16,185,129,0.28)' : 'rgba(5,150,105,0.16)' };
+        return { backgroundColor: isDark ? 'rgba(79,168,141,0.18)' : 'rgba(47,133,109,0.12)' };
       if (val >= 55)
-        return { backgroundColor: isDark ? 'rgba(59,130,246,0.24)' : 'rgba(37,99,235,0.12)' };
+        return { backgroundColor: isDark ? 'rgba(109,155,196,0.16)' : 'rgba(51,92,133,0.10)' };
       if (val >= 35)
-        return { backgroundColor: isDark ? 'rgba(245,158,11,0.25)' : 'rgba(217,119,6,0.14)' };
-      return { backgroundColor: isDark ? 'rgba(225,29,72,0.28)' : 'rgba(225,29,72,0.14)' };
+        return { backgroundColor: isDark ? 'rgba(196,154,92,0.18)' : 'rgba(176,123,58,0.11)' };
+      return { backgroundColor: isDark ? 'rgba(201,110,125,0.18)' : 'rgba(184,74,94,0.11)' };
     }
     const r = Math.min(1, val / maxHeat);
-    const alpha = isDark ? 0.08 + r * 0.42 : 0.05 + r * 0.3;
-    if (heatmapMode === 'falseTotal') return { backgroundColor: `rgba(225,29,72,${alpha})` };
-    if (heatmapMode === 'valid') return { backgroundColor: `rgba(5,150,105,${alpha})` };
-    return { backgroundColor: `rgba(37,99,235,${alpha})` };
+    const alpha = isDark ? 0.06 + r * 0.24 : 0.04 + r * 0.19;
+    if (heatmapMode === 'falseTotal') return { backgroundColor: `rgba(184,74,94,${alpha})` };
+    if (heatmapMode === 'valid') return { backgroundColor: `rgba(47,133,109,${alpha})` };
+    return { backgroundColor: `rgba(51,92,133,${alpha})` };
   };
 
   const availableRoundOptions = useMemo(
@@ -795,7 +830,14 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
   };
 
   const handleExportHtml = () => {
-    downloadStandaloneHTMLReport(result, fromMonth, toMonth, isDark ? 'dark' : 'light');
+    downloadStandaloneHTMLReport(
+      result,
+      fromMonth,
+      toMonth,
+      isDark ? 'dark' : 'light',
+      undefined,
+      htmlOptions
+    );
   };
 
   const renderDimensionRowBar = (row: DimensionRow, maxTotal: number) => {
@@ -807,10 +849,10 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
           className="flex h-full rounded-full overflow-hidden"
           style={{ width: `${Math.max(4, widthScale)}%` }}
         >
-          {row.valid > 0 && <div style={{ width: `${pct(row.valid)}%` }} className="bg-emerald-500" />}
-          {row.falseTotal > 0 && <div style={{ width: `${pct(row.falseTotal)}%` }} className="bg-rose-500" />}
-          {row.review > 0 && <div style={{ width: `${pct(row.review)}%` }} className="bg-orange-400" />}
-          {row.pending > 0 && <div style={{ width: `${pct(row.pending)}%` }} className="bg-slate-400" />}
+          {row.valid > 0 && <div style={{ width: `${pct(row.valid)}%` }} className="bg-[#2f856d] dark:bg-[#4fa88d]" />}
+          {row.falseTotal > 0 && <div style={{ width: `${pct(row.falseTotal)}%` }} className="bg-[#b84a5e] dark:bg-[#c96e7d]" />}
+          {row.review > 0 && <div style={{ width: `${pct(row.review)}%` }} className="bg-[#b86b3a] dark:bg-[#c9885c]" />}
+          {row.pending > 0 && <div style={{ width: `${pct(row.pending)}%` }} className="bg-slate-400/80 dark:bg-slate-500" />}
         </div>
       </div>
     );
@@ -853,48 +895,80 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
   const renderLegend = (showRateLine = false) => (
     <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
       <span className="inline-flex items-center gap-1">
-        <span className="h-2 w-2 rounded-sm bg-emerald-500" />
+        <span className="h-2 w-2 rounded-sm bg-[#2f856d] dark:bg-[#4fa88d]" />
         진성 이슈 <strong className="font-mono text-slate-800 dark:text-slate-200">{scoped.valid}</strong>
       </span>
       {barDetailMode === 'simple' ? (
         <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-2 rounded-sm bg-rose-500" />
+          <span className="h-2 w-2 rounded-sm bg-[#b84a5e] dark:bg-[#c96e7d]" />
           가성 이슈 <strong className="font-mono text-slate-800 dark:text-slate-200">{scoped.falseTotal}</strong>
         </span>
       ) : (
         <>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm bg-amber-500" />
+            <span className="h-2 w-2 rounded-sm bg-[#b07b3a] dark:bg-[#c49a5c]" />
             중복 <strong className="font-mono text-slate-800 dark:text-slate-200">{scoped.duplicate}</strong>
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm bg-rose-500" />
+            <span className="h-2 w-2 rounded-sm bg-[#b84a5e] dark:bg-[#c96e7d]" />
             이슈아님 <strong className="font-mono text-slate-800 dark:text-slate-200">{scoped.not_bug}</strong>
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-sm bg-violet-500" />
+            <span className="h-2 w-2 rounded-sm bg-[#6e639e] dark:bg-[#9187b8]" />
             재현불가 <strong className="font-mono text-slate-800 dark:text-slate-200">{scoped.unreproducible}</strong>
           </span>
         </>
       )}
       {scoped.review > 0 && (
         <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-2 rounded-sm bg-orange-400" />
+          <span className="h-2 w-2 rounded-sm bg-[#b86b3a] dark:bg-[#c9885c]" />
           확인 필요 <strong className="font-mono text-slate-800 dark:text-slate-200">{scoped.review}</strong>
         </span>
       )}
       {scoped.pending > 0 && (
         <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-2 rounded-sm bg-slate-500" />
+          <span className="h-2 w-2 rounded-sm bg-slate-400 dark:bg-slate-500" />
           오픈이슈 <strong className="font-mono text-slate-800 dark:text-slate-200">{scoped.pending}</strong>
         </span>
       )}
       {showRateLine && (
-        <span className="inline-flex items-center gap-1">
+        <span
+          className="inline-flex items-center gap-1 cursor-help"
+          title={rateMetric === 'validRate' ? VALID_RATE_ALL_TIP : VALID_RATE_DECIDED_TIP}
+        >
           <span className="h-0.5 w-3 bg-blue-500" />
-          진성률(%)
+          {rateMetric === 'validRate' ? '진성률(전체 대비)' : '진성률(확정 건 기준)'}
         </span>
       )}
+    </div>
+  );
+
+  const renderRateMetricToggle = () => (
+    <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 shrink-0">
+      <button
+        type="button"
+        onClick={() => setRateMetric('validRate')}
+        title={VALID_RATE_ALL_TIP}
+        className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+          rateMetric === 'validRate'
+            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
+            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+        }`}
+      >
+        전체 대비
+      </button>
+      <button
+        type="button"
+        onClick={() => setRateMetric('decidedValidRate')}
+        title={VALID_RATE_DECIDED_TIP}
+        className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+          rateMetric === 'decidedValidRate'
+            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
+            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+        }`}
+      >
+        확정 건
+      </button>
     </div>
   );
 
@@ -994,6 +1068,32 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
         </div>
       </div>
 
+      {(() => {
+        const dataWarnings = result.warnings.filter(
+          (w) =>
+            w.type === 'ambiguous_date' ||
+            w.type === 'mixed_date_order' ||
+            w.type === 'duplicate_key_cross'
+        );
+        if (dataWarnings.length === 0) return null;
+        return (
+          <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+            <div className="flex items-center gap-1.5 font-semibold">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              데이터 확인 필요 ({dataWarnings.length}건)
+            </div>
+            <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-amber-800 dark:text-amber-300">
+              {dataWarnings.slice(0, 6).map((w, idx) => (
+                <li key={`${w.type}-${idx}`}>{w.message}</li>
+              ))}
+              {dataWarnings.length > 6 && (
+                <li>외 {dataWarnings.length - 6}건</li>
+              )}
+            </ul>
+          </div>
+        );
+      })()}
+
       {/* TAB 1: COMPACT SUMMARY */}
       {tab === 'summary' && (
         <div className="space-y-4">
@@ -1023,6 +1123,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
 
               <button
                 type="button"
+                title={`${VALID_RATE_ALL_TIP}\n${VALID_RATE_DECIDED_TIP}`}
                 onClick={() =>
                   jumpToList({
                     service: selectedService === '__all__' ? '' : selectedService,
@@ -1031,25 +1132,26 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 }
                 className="text-left group cursor-pointer"
               >
-                <div className="text-[11px] text-emerald-700 dark:text-emerald-400">진성 이슈</div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
-                  <span className="font-mono text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">진성 이슈</div>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                  <span className="font-mono text-2xl font-semibold tabular-nums text-[#246956] dark:text-[#7ac0a9]">
                     {scoped.valid.toLocaleString()}
                   </span>
                   <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    {scoped.validRate}%
+                    전체 대비 {scoped.validRate}%
                   </span>
                 </div>
-                {ops.hasPriorityData && (
-                  <div className="text-[10px] text-slate-400 tabular-nums">
-                    높음 이상 {ops.highValid}건
-                    {ops.highOpen > 0 ? ` · 남은 ${ops.highOpen}건` : ''}
-                  </div>
-                )}
+                <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  확정 건 기준 {scoped.decidedValidRate}%
+                  {ops.hasPriorityData
+                    ? ` · 높음 이상 ${ops.highValid}건${ops.highOpen > 0 ? ` (남은 ${ops.highOpen}건)` : ''}`
+                    : ''}
+                </div>
               </button>
 
               <button
                 type="button"
+                title={FALSE_RATE_ALL_TIP}
                 onClick={() =>
                   jumpToList({
                     service: selectedService === '__all__' ? '' : selectedService,
@@ -1058,17 +1160,17 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 }
                 className="text-left group cursor-pointer"
               >
-                <div className="text-[11px] text-rose-700 dark:text-rose-400">가성 이슈</div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
-                  <span className="font-mono text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">가성 이슈</div>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                  <span className="font-mono text-2xl font-semibold tabular-nums text-[#923848] dark:text-[#d88d99]">
                     {scoped.falseTotal.toLocaleString()}
                   </span>
                   <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    {scoped.falseRate}%
+                    전체 대비 {scoped.falseRate}%
                   </span>
                 </div>
                 {ops.actionPoint && (
-                  <div className="text-[10px] text-slate-400 tabular-nums truncate">
+                  <div className="text-[10.5px] text-slate-400 tabular-nums truncate">
                     최다: {ops.actionPoint.dominantLabel} {ops.actionPoint.dominantPercent}%
                   </div>
                 )}
@@ -1084,9 +1186,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 }
                 className="text-left group cursor-pointer"
               >
-                <div className="text-[11px] text-orange-600 dark:text-orange-400">확인 필요</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">확인 필요</div>
                 <div className="mt-0.5 flex items-baseline gap-1.5">
-                  <span className="font-mono text-2xl font-bold tabular-nums text-orange-600 dark:text-orange-400">
+                  <span className="font-mono text-2xl font-semibold tabular-nums text-[#8c4f27] dark:text-[#d69f78]">
                     {scoped.review.toLocaleString()}
                   </span>
                   <span className="text-[11px] text-slate-400 tabular-nums">
@@ -1293,7 +1395,10 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       </div>
                       {renderLegend(true)}
                     </div>
-                    {renderBarModeToggle()}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {renderRateMetricToggle()}
+                      {renderBarModeToggle()}
+                    </div>
                   </div>
                   <div className="mt-auto w-full overflow-x-auto pb-1">
                     <div
@@ -1337,27 +1442,36 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                             height={scoped.roundChartData.length > 8 ? 44 : 26}
                           />
                           <YAxis yAxisId="left" allowDecimals={false} tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
-                          <YAxis yAxisId="right" orientation="right" domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fill: isDark ? '#60a5fa' : '#2563eb', fontSize: 11 }} axisLine={false} tickLine={false} />
+                          <YAxis yAxisId="right" orientation="right" domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fill: isDark ? '#6d9bc4' : '#335c85', fontSize: 11 }} axisLine={false} tickLine={false} />
                           <Tooltip
                             content={renderComposedTooltip}
-                            cursor={{ fill: isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.05)', radius: 4 }}
+                            cursor={{ fill: isDark ? 'rgba(148,163,184,0.07)' : 'rgba(15,23,42,0.04)', radius: 4 }}
                             offset={14}
                             isAnimationActive={false}
                             wrapperStyle={{ zIndex: 50, pointerEvents: 'none', outline: 'none' }}
                           />
-                          <Bar yAxisId="left" dataKey="valid" name="진성 이슈" stackId="r" fill={isDark ? '#34d399' : '#059669'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
+                          <Bar yAxisId="left" dataKey="valid" name="진성 이슈" stackId="r" fill={isDark ? '#4fa88d' : '#2f856d'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
                           {barDetailMode === 'simple' ? (
-                            <Bar yAxisId="left" dataKey="falseTotal" name="가성 이슈" stackId="r" fill={isDark ? '#fb7185' : '#e11d48'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
+                            <Bar yAxisId="left" dataKey="falseTotal" name="가성 이슈" stackId="r" fill={isDark ? '#c96e7d' : '#b84a5e'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
                           ) : (
                             <>
-                              <Bar yAxisId="left" dataKey="duplicate" name="중복" stackId="r" fill={isDark ? '#fbbf24' : '#d97706'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
-                              <Bar yAxisId="left" dataKey="not_bug" name="이슈아님" stackId="r" fill={isDark ? '#fb7185' : '#e11d48'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
-                              <Bar yAxisId="left" dataKey="unreproducible" name="재현불가" stackId="r" fill={isDark ? '#a78bfa' : '#7c3aed'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
+                              <Bar yAxisId="left" dataKey="duplicate" name="중복" stackId="r" fill={isDark ? '#c49a5c' : '#b07b3a'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
+                              <Bar yAxisId="left" dataKey="not_bug" name="이슈아님" stackId="r" fill={isDark ? '#c96e7d' : '#b84a5e'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
+                              <Bar yAxisId="left" dataKey="unreproducible" name="재현불가" stackId="r" fill={isDark ? '#9187b8' : '#6e639e'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
                             </>
                           )}
-                          <Bar yAxisId="left" dataKey="review" name="확인 필요" stackId="r" fill={isDark ? '#fb923c' : '#ea580c'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
+                          <Bar yAxisId="left" dataKey="review" name="확인 필요" stackId="r" fill={isDark ? '#c9885c' : '#b86b3a'} stroke={barStroke} strokeWidth={1} maxBarSize={32} className="cursor-pointer" />
                           <Bar yAxisId="left" dataKey="pending" name="오픈이슈" stackId="r" fill={isDark ? '#64748b' : '#94a3b8'} stroke={barStroke} strokeWidth={1} radius={[3, 3, 0, 0]} maxBarSize={32} className="cursor-pointer" />
-                          <Line yAxisId="right" type="monotone" dataKey="validRate" name="진성률" stroke={isDark ? '#60a5fa' : '#2563eb'} strokeWidth={2.25} dot={{ r: 2.5 }} activeDot={{ r: 4.5 }} />
+                          <Line
+                            yAxisId="right"
+                            type="monotone"
+                            dataKey={rateMetric}
+                            name={rateMetric === 'validRate' ? '진성률(전체 대비)' : '진성률(확정 건 기준)'}
+                            stroke={isDark ? '#6d9bc4' : '#335c85'}
+                            strokeWidth={2}
+                            dot={{ r: 2.5 }}
+                            activeDot={{ r: 4.5 }}
+                          />
                         </ComposedChart>
                       </ResponsiveContainer>
                     </div>
@@ -1399,23 +1513,23 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                           isAnimationActive={false}
                           wrapperStyle={{ zIndex: 50, pointerEvents: 'none', outline: 'none' }}
                         />
-                        <Bar dataKey="valid" name="진성 이슈" stackId="s" fill={isDark ? '#34d399' : '#059669'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
+                        <Bar dataKey="valid" name="진성 이슈" stackId="s" fill={isDark ? '#4fa88d' : '#2f856d'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
                         {barDetailMode === 'simple' ? (
-                          <Bar dataKey="falseTotal" name="가성 이슈" stackId="s" fill={isDark ? '#fb7185' : '#e11d48'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
+                          <Bar dataKey="falseTotal" name="가성 이슈" stackId="s" fill={isDark ? '#c96e7d' : '#b84a5e'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
                         ) : (
                           <>
-                            <Bar dataKey="duplicate" name="중복" stackId="s" fill={isDark ? '#fbbf24' : '#d97706'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
-                            <Bar dataKey="not_bug" name="이슈아님" stackId="s" fill={isDark ? '#fb7185' : '#e11d48'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
-                            <Bar dataKey="unreproducible" name="재현불가" stackId="s" fill={isDark ? '#a78bfa' : '#7c3aed'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
+                            <Bar dataKey="duplicate" name="중복" stackId="s" fill={isDark ? '#c49a5c' : '#b07b3a'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
+                            <Bar dataKey="not_bug" name="이슈아님" stackId="s" fill={isDark ? '#c96e7d' : '#b84a5e'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
+                            <Bar dataKey="unreproducible" name="재현불가" stackId="s" fill={isDark ? '#9187b8' : '#6e639e'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
                           </>
                         )}
-                        <Bar dataKey="review" name="확인 필요" stackId="s" fill={isDark ? '#fb923c' : '#ea580c'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
+                        <Bar dataKey="review" name="확인 필요" stackId="s" fill={isDark ? '#c9885c' : '#b86b3a'} stroke={barStroke} strokeWidth={1} barSize={18} className="cursor-pointer" />
                         <Bar dataKey="pending" name="오픈이슈" stackId="s" fill={isDark ? '#64748b' : '#94a3b8'} stroke={barStroke} strokeWidth={1} radius={[0, 4, 4, 0]} barSize={18} className="cursor-pointer">
                           <LabelList
                             dataKey="total"
                             position="right"
                             formatter={(v: unknown) => `${String(v ?? '')}건`}
-                            style={{ fill: axisColor, fontSize: 10, fontFamily: 'JetBrains Mono, ui-monospace, monospace', fontWeight: 600 }}
+                            style={{ fill: axisColor, fontSize: 10, fontFamily: '"IBM Plex Mono", "Pretendard Variable", Pretendard, ui-monospace, monospace', fontWeight: 500 }}
                           />
                         </Bar>
                       </BarChart>
@@ -1428,7 +1542,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
                   <div className="flex items-center gap-2">
-                    <CalendarDays className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <CalendarDays className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />
                     <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                       차수 목록
                     </h2>
@@ -1439,109 +1553,133 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                   <button
                     type="button"
                     onClick={onGoToRounds}
-                    className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+                    className="text-xs font-medium text-[#335c85] dark:text-[#7da8d0] hover:underline whitespace-nowrap shrink-0"
                   >
                     차수 수정
                   </button>
                 </div>
 
-                <div className="p-4 space-y-3.5 bg-slate-50/40 dark:bg-slate-950/30">
-                  {visibleServicesForCards.map((svc, svcIdx) => {
-                    const bundle = result.serviceRoundBundles[svc];
-                    if (!bundle || bundle.rounds.length === 0) return null;
-                    const svcMetric = result.serviceMetrics.find((m) => m.service === svc);
-                    const svcPalette = [
-                      { border: 'border-l-blue-500', dot: 'bg-blue-500' },
-                      { border: 'border-l-emerald-500', dot: 'bg-emerald-500' },
-                      { border: 'border-l-violet-500', dot: 'bg-violet-500' },
-                      { border: 'border-l-amber-500', dot: 'bg-amber-500' },
-                      { border: 'border-l-cyan-500', dot: 'bg-cyan-500' },
-                      { border: 'border-l-rose-500', dot: 'bg-rose-500' },
-                    ][svcIdx % 6];
-                    const svcTotal = svcMetric ? svcMetric.total : bundle.rounds.reduce((a, r) => a + r.total, 0);
-                    const svcValid = svcMetric ? svcMetric.valid : bundle.rounds.reduce((a, r) => a + r.valid, 0);
-                    const svcRate = svcMetric
-                      ? svcMetric.validRate
-                      : svcTotal > 0
-                        ? Math.round((svcValid / svcTotal) * 1000) / 10
-                        : 0;
-                    const rateBorderClass = (rate: number) =>
-                      rate >= 75
-                        ? 'border-t-emerald-500'
-                        : rate >= 55
-                          ? 'border-t-blue-500'
-                          : rate >= 35
-                            ? 'border-t-amber-500'
-                            : 'border-t-rose-500';
-                    return (
-                      <div
-                        key={svc}
-                        className={`rounded-xl border border-slate-200 dark:border-slate-800 border-l-4 ${svcPalette.border} bg-white dark:bg-slate-900 overflow-hidden shadow-xs`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-800">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${svcPalette.dot}`} />
-                            <span className="text-[13px] font-bold text-slate-900 dark:text-slate-100 truncate">
-                              {svc}
-                            </span>
-                            <span className="font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                              {bundle.rounds.length}개 차수
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-                            <span>
-                              전체 <strong className="text-slate-800 dark:text-slate-200">{svcTotal}</strong>
-                            </span>
-                            <span>
-                              진성 <strong className="text-emerald-600 dark:text-emerald-400">{svcValid}</strong>
-                            </span>
-                            <span>
-                              진성률{' '}
-                              <strong className={getRateTextClass(svcRate)}>{svcRate}%</strong>
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="p-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
-                          {bundle.rounds.map((r) => {
-                            const pct = (n: number) => (r.total > 0 ? (n / r.total) * 100 : 0);
-                            return (
-                              <button
-                                key={r.roundId}
-                                type="button"
-                                onClick={() => jumpToList({ service: svc, roundId: r.roundId })}
-                                className={`group rounded-lg border border-slate-200 dark:border-slate-700/80 border-t-[3px] ${rateBorderClass(r.validRate)} bg-slate-50/60 dark:bg-slate-800/40 px-2.5 py-2 text-left transition-all hover:border-blue-400 dark:hover:border-blue-500 hover:bg-blue-50/50 dark:hover:bg-slate-800 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer`}
+                <div className="p-3.5 space-y-3.5 bg-slate-100/70 dark:bg-slate-950/60">
+                  {(() => {
+                    const svcTones = isDark
+                      ? [
+                          { accent: '#6f97c0', headBg: 'rgba(111,151,192,0.12)', text: '#a3c3e2' },
+                          { accent: '#5ea392', headBg: 'rgba(94,163,146,0.12)', text: '#95cbbe' },
+                          { accent: '#928bb8', headBg: 'rgba(146,139,184,0.12)', text: '#bdb8da' },
+                          { accent: '#bfa06b', headBg: 'rgba(191,160,107,0.12)', text: '#dac49c' },
+                          { accent: '#c0808f', headBg: 'rgba(192,128,143,0.12)', text: '#dbb0ba' },
+                          { accent: '#8396a8', headBg: 'rgba(131,150,168,0.12)', text: '#b3c1cf' },
+                        ]
+                      : [
+                          { accent: '#446b94', headBg: 'rgba(68,107,148,0.08)', text: '#2e4e6e' },
+                          { accent: '#3c7f6f', headBg: 'rgba(60,127,111,0.08)', text: '#265c4f' },
+                          { accent: '#6e6699', headBg: 'rgba(110,102,153,0.08)', text: '#4a436c' },
+                          { accent: '#9c7640', headBg: 'rgba(156,118,64,0.08)', text: '#6e5025' },
+                          { accent: '#9c5968', headBg: 'rgba(156,89,104,0.08)', text: '#6f3a47' },
+                          { accent: '#586b7d', headBg: 'rgba(88,107,125,0.08)', text: '#3a4a58' },
+                        ];
+                    return visibleServicesForCards.map((svc, svcIdx) => {
+                      const bundle = result.serviceRoundBundles[svc];
+                      if (!bundle || bundle.rounds.length === 0) return null;
+                      const tone = svcTones[svcIdx % svcTones.length];
+                      const svcMetric = result.serviceMetrics.find((m) => m.service === svc);
+                      const svcTotal = svcMetric ? svcMetric.total : bundle.rounds.reduce((a, r) => a + r.total, 0);
+                      const svcValid = svcMetric ? svcMetric.valid : bundle.rounds.reduce((a, r) => a + r.valid, 0);
+                      const svcFalseTotal = svcMetric ? svcMetric.falseTotal : bundle.rounds.reduce((a, r) => a + r.falseTotal, 0);
+                      const svcRate = svcMetric
+                        ? svcMetric.validRate
+                        : svcTotal > 0
+                          ? Math.round((svcValid / svcTotal) * 1000) / 10
+                          : 0;
+                      const svcDecidedRate = svcMetric
+                        ? svcMetric.decidedValidRate
+                        : svcValid + svcFalseTotal > 0
+                          ? Math.round((svcValid / (svcValid + svcFalseTotal)) * 1000) / 10
+                          : 0;
+                      return (
+                        <section
+                          key={svc}
+                          className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none"
+                          style={{ borderLeft: `3px solid ${tone.accent}` }}
+                        >
+                          <div
+                            className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800"
+                            style={{ backgroundColor: tone.headBg }}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="inline-flex h-2 w-2 rounded-[2px] shrink-0"
+                                style={{ backgroundColor: tone.accent }}
+                                aria-hidden="true"
+                              />
+                              <span
+                                className="text-[13.5px] font-bold tracking-[-0.01em] truncate"
+                                style={{ color: tone.text }}
                               >
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                                    {r.name}
-                                  </span>
-                                  <span
-                                    className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${getRateTextClass(r.validRate)}`}
-                                  >
-                                    {r.validRate}%
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
-                                  {r.periodLabel}
-                                </div>
-                                <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                                  {r.valid > 0 && <div style={{ width: `${pct(r.valid)}%` }} className="bg-emerald-500" />}
-                                  {r.falseTotal > 0 && <div style={{ width: `${pct(r.falseTotal)}%` }} className="bg-rose-500" />}
-                                  {r.review > 0 && <div style={{ width: `${pct(r.review)}%` }} className="bg-orange-400" />}
-                                  {r.pending > 0 && <div style={{ width: `${pct(r.pending)}%` }} className="bg-slate-400" />}
-                                </div>
-                                <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-                                  <span>진성 {r.valid}/{r.total}</span>
-                                  <span>{r.businessDays}일</span>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
+                                {svc}
+                              </span>
+                              <span className="rounded bg-white/75 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                                {bundle.rounds.length}개 차수
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] tabular-nums text-slate-600 dark:text-slate-400 shrink-0">
+                              <span>
+                                전체 <strong className="font-semibold text-slate-900 dark:text-slate-100">{svcTotal}</strong>
+                              </span>
+                              <span>
+                                진성 <strong className="font-semibold text-[#246956] dark:text-[#7ac0a9]">{svcValid}</strong>
+                              </span>
+                              <span title={VALID_RATE_ALL_TIP}>
+                                전체 대비 <strong className={`font-semibold ${getRateTextClass(svcRate)}`}>{svcRate}%</strong>
+                              </span>
+                              <span title={VALID_RATE_DECIDED_TIP}>
+                                확정 건 기준 <strong className={`font-semibold ${getRateTextClass(svcDecidedRate)}`}>{svcDecidedRate}%</strong>
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="p-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
+                            {bundle.rounds.map((r) => {
+                              const pct = (n: number) => (r.total > 0 ? (n / r.total) * 100 : 0);
+                              return (
+                                <button
+                                  key={r.roundId}
+                                  type="button"
+                                  title={`${VALID_RATE_ALL_TIP}\n${VALID_RATE_DECIDED_TIP}`}
+                                  onClick={() => jumpToList({ service: svc, roundId: r.roundId })}
+                                  className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/35 px-2.5 py-2 text-left transition-colors hover:border-slate-400 dark:hover:border-slate-600 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 cursor-pointer"
+                                >
+                                  <div className="flex items-baseline justify-between gap-1.5">
+                                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                      {r.name}
+                                    </span>
+                                    <span
+                                      className={`text-[11px] font-semibold tabular-nums shrink-0 ${getRateTextClass(r.validRate)}`}
+                                    >
+                                      {r.validRate}%
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums">
+                                    {r.periodLabel}
+                                  </div>
+                                  <div className="mt-2 flex h-1 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-700/80">
+                                    {r.valid > 0 && <div style={{ width: `${pct(r.valid)}%` }} className="bg-[#2f856d] dark:bg-[#4fa88d]" />}
+                                    {r.falseTotal > 0 && <div style={{ width: `${pct(r.falseTotal)}%` }} className="bg-[#b84a5e] dark:bg-[#c96e7d]" />}
+                                    {r.review > 0 && <div style={{ width: `${pct(r.review)}%` }} className="bg-[#b86b3a] dark:bg-[#c9885c]" />}
+                                    {r.pending > 0 && <div style={{ width: `${pct(r.pending)}%` }} className="bg-slate-400/70 dark:bg-slate-500" />}
+                                  </div>
+                                  <div className="mt-1.5 flex items-center justify-between text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400">
+                                    <span>진성 {r.valid}/{r.total}</span>
+                                    <span>확정 {r.decidedValidRate}%</span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             </div>
@@ -1602,12 +1740,13 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                           [
                             { id: 'total', label: '전체순' },
                             { id: 'valid', label: '진성순' },
-                            { id: 'validRate', label: '진성률순' },
+                            { id: 'validRate', label: '진성률(전체 대비)순' },
                           ] as Array<{ id: DimensionSort; label: string }>
                         ).map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
+                            title={opt.id === 'validRate' ? VALID_RATE_ALL_TIP : undefined}
                             onClick={() => setBreakdownSort(opt.id)}
                             className={`rounded-md px-2 py-1 font-medium whitespace-nowrap transition-colors ${
                               breakdownSort === opt.id
@@ -1682,10 +1821,11 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                             {showServiceCol && <th className="px-3 py-2.5 text-left font-semibold">서비스</th>}
                             <th className="px-3 py-2.5 text-left font-semibold min-w-[140px]">비율</th>
                             <th className="px-3 py-2.5 text-right font-semibold">전체</th>
-                            <th className="px-3 py-2.5 text-right font-semibold text-emerald-700 dark:text-emerald-400">진성</th>
-                            <th className="px-3 py-2.5 text-right font-semibold text-rose-700 dark:text-rose-400">가성</th>
+                            <th className="px-3 py-2.5 text-right font-semibold text-[#246956] dark:text-[#7ac0a9]">진성</th>
+                            <th className="px-3 py-2.5 text-right font-semibold text-[#923848] dark:text-[#d88d99]">가성</th>
                             <th className="px-3 py-2.5 text-right font-semibold">미해결</th>
-                            <th className="px-3 py-2.5 text-right font-semibold">진성률</th>
+                            <th className="px-3 py-2.5 text-right font-semibold cursor-help" title={VALID_RATE_ALL_TIP}>진성률(전체 대비)</th>
+                            <th className="px-3 py-2.5 text-right font-semibold cursor-help" title={VALID_RATE_DECIDED_TIP}>진성률(확정 건 기준)</th>
                             {hasLeadTimeAny && <th className="px-4 py-2.5 text-right font-semibold">처리일</th>}
                           </tr>
                         </thead>
@@ -1734,17 +1874,20 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                     {row.shareOfTotal}%
                                   </span>
                                 </td>
-                                <td className={`px-3 py-2 text-right font-mono font-bold ${numTone(row.valid, 'text-emerald-600 dark:text-emerald-400')}`}>
+                                <td className={`px-3 py-2 text-right font-mono font-semibold ${numTone(row.valid, 'text-[#246956] dark:text-[#7ac0a9]')}`}>
                                   {row.valid}
                                 </td>
-                                <td className={`px-3 py-2 text-right font-mono ${numTone(row.falseTotal, 'text-rose-600 dark:text-rose-400')}`}>
+                                <td className={`px-3 py-2 text-right font-mono ${numTone(row.falseTotal, 'text-[#923848] dark:text-[#d88d99]')}`}>
                                   {row.falseTotal}
                                 </td>
-                                <td className={`px-3 py-2 text-right font-mono ${numTone(openCount, 'text-orange-600 dark:text-orange-400')}`}>
+                                <td className={`px-3 py-2 text-right font-mono ${numTone(openCount, 'text-[#8c4f27] dark:text-[#d69f78]')}`}>
                                   {openCount}
                                 </td>
                                 <td className="px-3 py-2 text-right font-mono font-bold">
                                   <span className={getRateTextClass(row.validRate)}>{row.validRate}%</span>
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono font-bold">
+                                  <span className={getRateTextClass(row.decidedValidRate)}>{row.decidedValidRate}%</span>
                                 </td>
                                 {hasLeadTimeAny && (
                                   <td className="px-4 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
@@ -1770,10 +1913,17 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                           <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
                             {group.service}
                           </span>
-                          <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                            {group.total}건 · 진성률{' '}
+                          <span
+                            className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 cursor-help"
+                            title={`${VALID_RATE_ALL_TIP}\n${VALID_RATE_DECIDED_TIP}`}
+                          >
+                            {group.total}건 · 전체 대비{' '}
                             <strong className={getRateTextClass(group.validRate)}>
                               {group.validRate}%
+                            </strong>{' '}
+                            · 확정{' '}
+                            <strong className={getRateTextClass(group.decidedValidRate)}>
+                              {group.decidedValidRate}%
                             </strong>
                           </span>
                         </div>
@@ -1808,12 +1958,18 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                 {row.label}
                               </span>
                               <div className="flex-1">{renderDimensionRowBar(row, maxTotal)}</div>
-                              <span className="w-20 shrink-0 text-right font-mono text-[11px] tabular-nums">
+                              <span
+                                className="w-28 shrink-0 text-right font-mono text-[11px] tabular-nums"
+                                title={`${VALID_RATE_ALL_TIP}\n${VALID_RATE_DECIDED_TIP}`}
+                              >
                                 <span className="text-slate-500 dark:text-slate-400">
                                   {row.valid}/{row.total}
                                 </span>{' '}
                                 <span className={`font-bold ${getRateTextClass(row.validRate)}`}>
                                   {row.validRate}%
+                                </span>{' '}
+                                <span className="text-[10px] text-slate-400">
+                                  ({row.decidedValidRate}%)
                                 </span>
                               </span>
                             </button>
@@ -1905,14 +2061,15 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       <th className="px-3 py-2.5 text-left font-semibold">기간</th>
                       <th className="px-3 py-2.5 text-right font-semibold">영업일</th>
                       <th className="px-3 py-2.5 text-right font-semibold">전체</th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-emerald-700 dark:text-emerald-400">진성 이슈</th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-rose-700/80 dark:text-rose-300/80">중복</th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-rose-700/80 dark:text-rose-300/80">이슈아님</th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-rose-700/80 dark:text-rose-300/80">재현불가</th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-rose-700 dark:text-rose-400">가성 합계</th>
-                      <th className="px-3 py-2.5 text-right font-semibold text-orange-600 dark:text-orange-400">확인 필요</th>
+                      <th className="px-3 py-2.5 text-right font-semibold text-[#246956] dark:text-[#7ac0a9]">진성 이슈</th>
+                      <th className="px-3 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">중복</th>
+                      <th className="px-3 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">이슈아님</th>
+                      <th className="px-3 py-2.5 text-right font-medium text-slate-500 dark:text-slate-400">재현불가</th>
+                      <th className="px-3 py-2.5 text-right font-semibold text-[#923848] dark:text-[#d88d99]">가성 합계</th>
+                      <th className="px-3 py-2.5 text-right font-semibold text-[#8c4f27] dark:text-[#d69f78]">확인 필요</th>
                       <th className="px-3 py-2.5 text-right font-semibold">오픈이슈</th>
-                      <th className="px-4 py-2.5 text-right font-semibold">진성률</th>
+                      <th className="px-4 py-2.5 text-right font-semibold cursor-help" title={VALID_RATE_ALL_TIP}>진성률(전체 대비)</th>
+                      <th className="px-4 py-2.5 text-right font-semibold cursor-help" title={VALID_RATE_DECIDED_TIP}>진성률(확정 건 기준)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -1928,12 +2085,12 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                             <td className="px-3 py-2 font-mono text-slate-500 dark:text-slate-400">{r.periodLabel}</td>
                             <td className="px-3 py-2 text-right font-mono text-slate-500 dark:text-slate-400">{r.businessDays}일</td>
                             <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900 dark:text-slate-100">{r.total}</td>
-                            <td className={`px-3 py-2 text-right font-mono font-bold ${numTone(r.valid, 'text-emerald-600 dark:text-emerald-400')}`}>{r.valid}</td>
-                            <td className={`px-3 py-2 text-right font-mono ${numTone(r.duplicate, 'text-amber-600 dark:text-amber-400')}`}>{r.duplicate}</td>
+                            <td className={`px-3 py-2 text-right font-mono font-bold ${numTone(r.valid, 'text-[#246956] dark:text-[#7ac0a9]')}`}>{r.valid}</td>
+                            <td className={`px-3 py-2 text-right font-mono ${numTone(r.duplicate, 'text-[#875c28] dark:text-[#d4b078]')}`}>{r.duplicate}</td>
                             <td className={`px-3 py-2 text-right font-mono ${numTone(r.not_bug)}`}>{r.not_bug}</td>
                             <td className={`px-3 py-2 text-right font-mono ${numTone(r.unreproducible)}`}>{r.unreproducible}</td>
-                            <td className={`px-3 py-2 text-right font-mono font-semibold ${numTone(r.falseTotal, 'text-rose-600 dark:text-rose-400')}`}>{r.falseTotal}</td>
-                            <td className={`px-3 py-2 text-right font-mono ${numTone(r.review, 'font-bold text-orange-600 dark:text-orange-400')}`}>{r.review}</td>
+                            <td className={`px-3 py-2 text-right font-mono font-semibold ${numTone(r.falseTotal, 'text-[#923848] dark:text-[#d88d99]')}`}>{r.falseTotal}</td>
+                            <td className={`px-3 py-2 text-right font-mono ${numTone(r.review, 'font-semibold text-[#8c4f27] dark:text-[#d69f78]')}`}>{r.review}</td>
                             <td className={`px-3 py-2 text-right font-mono ${numTone(r.pending, 'text-slate-500 dark:text-slate-400')}`}>{r.pending}</td>
                             <td className="px-4 py-2 text-right">
                               <div className="inline-flex items-center gap-2">
@@ -1942,6 +2099,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                 </div>
                                 <span className={`font-mono font-bold w-10 text-right ${getRateTextClass(r.validRate)}`}>{r.validRate}%</span>
                               </div>
+                            </td>
+                            <td className="px-4 py-2 text-right font-mono font-bold">
+                              <span className={getRateTextClass(r.decidedValidRate)}>{r.decidedValidRate}%</span>
                             </td>
                           </tr>
                         ))
@@ -1967,12 +2127,12 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                 <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">{g.periodSpan || '-'}</td>
                                 <td className="px-3 py-2.5 text-right font-mono text-slate-600 dark:text-slate-300">{g.businessDays}일</td>
                                 <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 dark:text-slate-100">{g.total}</td>
-                                <td className={`px-3 py-2.5 text-right font-mono font-bold ${numTone(g.valid, 'text-emerald-600 dark:text-emerald-400')}`}>{g.valid}</td>
-                                <td className={`px-3 py-2.5 text-right font-mono ${numTone(g.duplicate, 'text-amber-600 dark:text-amber-400')}`}>{g.duplicate}</td>
+                                <td className={`px-3 py-2.5 text-right font-mono font-bold ${numTone(g.valid, 'text-[#246956] dark:text-[#7ac0a9]')}`}>{g.valid}</td>
+                                <td className={`px-3 py-2.5 text-right font-mono ${numTone(g.duplicate, 'text-[#875c28] dark:text-[#d4b078]')}`}>{g.duplicate}</td>
                                 <td className={`px-3 py-2.5 text-right font-mono ${numTone(g.not_bug)}`}>{g.not_bug}</td>
                                 <td className={`px-3 py-2.5 text-right font-mono ${numTone(g.unreproducible)}`}>{g.unreproducible}</td>
-                                <td className={`px-3 py-2.5 text-right font-mono font-semibold ${numTone(g.falseTotal, 'text-rose-600 dark:text-rose-400')}`}>{g.falseTotal}</td>
-                                <td className={`px-3 py-2.5 text-right font-mono ${numTone(g.review, 'font-bold text-orange-600 dark:text-orange-400')}`}>{g.review}</td>
+                                <td className={`px-3 py-2.5 text-right font-mono font-semibold ${numTone(g.falseTotal, 'text-[#923848] dark:text-[#d88d99]')}`}>{g.falseTotal}</td>
+                                <td className={`px-3 py-2.5 text-right font-mono ${numTone(g.review, 'font-semibold text-[#8c4f27] dark:text-[#d69f78]')}`}>{g.review}</td>
                                 <td className={`px-3 py-2.5 text-right font-mono ${numTone(g.pending, 'text-slate-500 dark:text-slate-400')}`}>{g.pending}</td>
                                 <td className="px-4 py-2.5 text-right">
                                   <div className="inline-flex items-center gap-2">
@@ -1981,6 +2141,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                     </div>
                                     <span className={`font-mono font-bold w-10 text-right ${getRateTextClass(g.validRate)}`}>{g.validRate}%</span>
                                   </div>
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono font-bold">
+                                  <span className={getRateTextClass(g.decidedValidRate)}>{g.decidedValidRate}%</span>
                                 </td>
                               </tr>
                               {expanded &&
@@ -2001,12 +2164,12 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                     <td className="px-3 py-2 font-mono text-slate-500 dark:text-slate-400">{r.periodLabel}</td>
                                     <td className="px-3 py-2 text-right font-mono text-slate-500 dark:text-slate-400">{r.businessDays}일</td>
                                     <td className="px-3 py-2 text-right font-mono font-semibold text-slate-800 dark:text-slate-200">{r.total}</td>
-                                    <td className={`px-3 py-2 text-right font-mono font-semibold ${numTone(r.valid, 'text-emerald-600 dark:text-emerald-400')}`}>{r.valid}</td>
-                                    <td className={`px-3 py-2 text-right font-mono ${numTone(r.duplicate, 'text-amber-600 dark:text-amber-400')}`}>{r.duplicate}</td>
+                                    <td className={`px-3 py-2 text-right font-mono font-semibold ${numTone(r.valid, 'text-[#246956] dark:text-[#7ac0a9]')}`}>{r.valid}</td>
+                                    <td className={`px-3 py-2 text-right font-mono ${numTone(r.duplicate, 'text-[#875c28] dark:text-[#d4b078]')}`}>{r.duplicate}</td>
                                     <td className={`px-3 py-2 text-right font-mono ${numTone(r.not_bug)}`}>{r.not_bug}</td>
                                     <td className={`px-3 py-2 text-right font-mono ${numTone(r.unreproducible)}`}>{r.unreproducible}</td>
-                                    <td className={`px-3 py-2 text-right font-mono font-semibold ${numTone(r.falseTotal, 'text-rose-600 dark:text-rose-400')}`}>{r.falseTotal}</td>
-                                    <td className={`px-3 py-2 text-right font-mono ${numTone(r.review, 'font-bold text-orange-600 dark:text-orange-400')}`}>{r.review}</td>
+                                    <td className={`px-3 py-2 text-right font-mono font-semibold ${numTone(r.falseTotal, 'text-[#923848] dark:text-[#d88d99]')}`}>{r.falseTotal}</td>
+                                    <td className={`px-3 py-2 text-right font-mono ${numTone(r.review, 'font-semibold text-[#8c4f27] dark:text-[#d69f78]')}`}>{r.review}</td>
                                     <td className={`px-3 py-2 text-right font-mono ${numTone(r.pending, 'text-slate-500 dark:text-slate-400')}`}>{r.pending}</td>
                                     <td className="px-4 py-2 text-right">
                                       <div className="inline-flex items-center gap-2">
@@ -2015,6 +2178,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                         </div>
                                         <span className={`font-mono font-semibold w-10 text-right ${getRateTextClass(r.validRate)}`}>{r.validRate}%</span>
                                       </div>
+                                    </td>
+                                    <td className="px-4 py-2 text-right font-mono font-semibold">
+                                      <span className={getRateTextClass(r.decidedValidRate)}>{r.decidedValidRate}%</span>
                                     </td>
                                   </tr>
                                 ))}
@@ -2039,7 +2205,10 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       </h2>
                       {renderLegend(true)}
                     </div>
-                    {renderBarModeToggle()}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {renderRateMetricToggle()}
+                      {renderBarModeToggle()}
+                    </div>
                   </div>
                   <div className="h-56 w-full mt-auto">
                     <ResponsiveContainer width="100%" height="100%">
@@ -2061,27 +2230,36 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                         <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                         <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 12 }} axisLine={{ stroke: gridColor }} tickLine={false} />
                         <YAxis yAxisId="left" allowDecimals={false} tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
-                        <YAxis yAxisId="right" orientation="right" domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fill: isDark ? '#60a5fa' : '#2563eb', fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <YAxis yAxisId="right" orientation="right" domain={[0, 100]} tickFormatter={(v) => `${v}%`} tick={{ fill: isDark ? '#6d9bc4' : '#335c85', fontSize: 11 }} axisLine={false} tickLine={false} />
                         <Tooltip
                           content={renderComposedTooltip}
-                          cursor={{ fill: isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.05)', radius: 4 }}
+                          cursor={{ fill: isDark ? 'rgba(148,163,184,0.07)' : 'rgba(15,23,42,0.04)', radius: 4 }}
                           offset={14}
                           isAnimationActive={false}
                           wrapperStyle={{ zIndex: 50, pointerEvents: 'none', outline: 'none' }}
                         />
-                        <Bar yAxisId="left" dataKey="valid" name="진성 이슈" stackId="a" fill={isDark ? '#34d399' : '#059669'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
+                        <Bar yAxisId="left" dataKey="valid" name="진성 이슈" stackId="a" fill={isDark ? '#4fa88d' : '#2f856d'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
                         {barDetailMode === 'simple' ? (
-                          <Bar yAxisId="left" dataKey="falseTotal" name="가성 이슈" stackId="a" fill={isDark ? '#fb7185' : '#e11d48'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
+                          <Bar yAxisId="left" dataKey="falseTotal" name="가성 이슈" stackId="a" fill={isDark ? '#c96e7d' : '#b84a5e'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
                         ) : (
                           <>
-                            <Bar yAxisId="left" dataKey="duplicate" name="중복" stackId="a" fill={isDark ? '#fbbf24' : '#d97706'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
-                            <Bar yAxisId="left" dataKey="not_bug" name="이슈아님" stackId="a" fill={isDark ? '#fb7185' : '#e11d48'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
-                            <Bar yAxisId="left" dataKey="unreproducible" name="재현불가" stackId="a" fill={isDark ? '#a78bfa' : '#7c3aed'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
+                            <Bar yAxisId="left" dataKey="duplicate" name="중복" stackId="a" fill={isDark ? '#c49a5c' : '#b07b3a'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
+                            <Bar yAxisId="left" dataKey="not_bug" name="이슈아님" stackId="a" fill={isDark ? '#c96e7d' : '#b84a5e'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
+                            <Bar yAxisId="left" dataKey="unreproducible" name="재현불가" stackId="a" fill={isDark ? '#9187b8' : '#6e639e'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
                           </>
                         )}
-                        <Bar yAxisId="left" dataKey="review" name="확인 필요" stackId="a" fill={isDark ? '#fb923c' : '#ea580c'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
+                        <Bar yAxisId="left" dataKey="review" name="확인 필요" stackId="a" fill={isDark ? '#c9885c' : '#b86b3a'} stroke={barStroke} strokeWidth={1} maxBarSize={42} className="cursor-pointer" />
                         <Bar yAxisId="left" dataKey="pending" name="오픈이슈" stackId="a" fill={isDark ? '#64748b' : '#94a3b8'} stroke={barStroke} strokeWidth={1} radius={[3, 3, 0, 0]} maxBarSize={42} className="cursor-pointer" />
-                        <Line yAxisId="right" type="monotone" dataKey="validRate" name="진성률" stroke={isDark ? '#60a5fa' : '#2563eb'} strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                        <Line
+                          yAxisId="right"
+                          type="monotone"
+                          dataKey={rateMetric}
+                          name={rateMetric === 'validRate' ? '진성률(전체 대비)' : '진성률(확정 건 기준)'}
+                          stroke={isDark ? '#6d9bc4' : '#335c85'}
+                          strokeWidth={2}
+                          dot={{ r: 2.5 }}
+                          activeDot={{ r: 4.5 }}
+                        />
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>
@@ -2134,7 +2312,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                   <div className="inline-flex self-start rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 shrink-0">
                     {(
                       [
-                        { id: 'validRate', label: '진성률' },
+                        { id: 'validRate', label: '진성률(전체 대비)' },
                         { id: 'valid', label: '진성' },
                         { id: 'falseTotal', label: '가성' },
                         { id: 'total', label: '전체' },
@@ -2143,6 +2321,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       <button
                         key={o.id}
                         type="button"
+                        title={o.id === 'validRate' ? VALID_RATE_ALL_TIP : undefined}
                         onClick={() => setHeatmapMode(o.id)}
                         className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                           heatmapMode === o.id
@@ -2191,6 +2370,11 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                                 <button
                                   type="button"
                                   disabled={!hasData}
+                                  title={
+                                    hasData && cell
+                                      ? `진성률(전체 대비) ${cell.validRate}% (${cell.valid}/${cell.total}건)\n진성률(확정 건 기준) ${cell.decidedValidRate}% (${cell.valid}/${cell.valid + cell.falseTotal}건)`
+                                      : undefined
+                                  }
                                   onClick={() => jumpToList({ service: svc.service, month: m })}
                                   style={getHeatStyle(val, hasData)}
                                   className={`w-full min-w-[78px] rounded-md px-2 py-1.5 text-center transition-opacity ${
@@ -2600,7 +2784,8 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     fromMonth,
                     toMonth,
                     isDark ? 'dark' : 'light',
-                    effectiveExportScope
+                    effectiveExportScope,
+                    htmlOptions
                   )
                 }
                 className="flex flex-col items-start gap-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/35 p-4 text-left hover:bg-blue-100/70 dark:hover:bg-blue-900/45 dark:hover:border-blue-600 transition-colors cursor-pointer"
@@ -2611,11 +2796,301 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     HTML 리포트
                   </div>
                   <div className="mt-0.5 text-xs text-blue-700/80 dark:text-blue-300/80">
-                    단독 실행 · 차트 · 필터 · 인쇄
+                    아래 옵션 적용 · 단독 실행
                   </div>
                 </div>
               </button>
             </div>
+
+            {/* HTML Export Options Panel */}
+            {(() => {
+              const selectedSectionCount = [
+                htmlOptions.includeMonthly,
+                htmlOptions.includeServices,
+                htmlOptions.includeRounds,
+                htmlOptions.includeHeatmap,
+                htmlOptions.includeBreakdown,
+                htmlOptions.includeRoundTable,
+                htmlOptions.includeIssueList,
+              ].filter(Boolean).length;
+              const effLinks = htmlOptions.includeIssueList && htmlOptions.includeIssueLinks;
+
+              const sectionItems: Array<{
+                key: keyof HtmlExportOptions;
+                label: string;
+                hint: string;
+              }> = [
+                { key: 'includeMonthly', label: '월별 추이 · 가성 사유', hint: '월별 막대 차트 및 주요 사유' },
+                { key: 'includeServices', label: '서비스별 종합 비교', hint: '가로 누적 막대 및 집계표' },
+                { key: 'includeRounds', label: 'QA 차수 추이 · 카드', hint: '차수별 차트 및 서비스 카드' },
+                { key: 'includeHeatmap', label: '서비스 × 월별 비교표', hint: '교차 히트맵 표' },
+                { key: 'includeBreakdown', label: '세부 집계', hint: htmlOptions.includeAssignee ? '담당자·우선순위·유형별' : '우선순위·유형·구성 요소별' },
+                { key: 'includeRoundTable', label: 'QA 차수별 집계표', hint: '서비스/월별 그룹 집계표' },
+                { key: 'includeIssueList', label: '상세 이슈 목록', hint: '끄면 목록·키·제목 데이터 제거' },
+              ];
+
+              return (
+                <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/35 dark:bg-slate-800/40 p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          HTML 리포트 내보내기 옵션
+                        </h3>
+                        <span className="text-[11px] font-medium text-blue-700 dark:text-blue-300 tabular-nums">
+                          섹션 {selectedSectionCount}/7 · 이슈 목록 {htmlOptions.includeIssueList ? '포함' : '제외'} · 링크 {effLinks ? '포함' : '제거'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        해제한 항목은 화면뿐 아니라 HTML 내부 데이터(키·제목·링크·담당자·근거)에서도 제외됩니다. 상단 &lsquo;HTML 저장&rsquo; 버튼에도 동일하게 적용됩니다.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => applyHtmlPreset('full')}
+                        className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        전체 포함
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyHtmlPreset('summary')}
+                        className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        요약만
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyHtmlPreset('external')}
+                        className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        외부 공유용
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadStandaloneHTMLReport(
+                            result,
+                            fromMonth,
+                            toMonth,
+                            isDark ? 'dark' : 'light',
+                            effectiveExportScope,
+                            htmlOptions
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-md bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        <Download className="h-3 w-3" />
+                        옵션 적용해 저장
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3 pt-2 border-t border-blue-200/60 dark:border-slate-700/70">
+                    {/* Column 1: Sections */}
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                        포함할 섹션
+                      </div>
+                      {sectionItems.map((item) => (
+                        <label
+                          key={item.key}
+                          className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer select-none"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(htmlOptions[item.key])}
+                            onChange={(e) =>
+                              updateHtmlOption(item.key, e.target.checked as never)
+                            }
+                            className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-blue-600"
+                          />
+                          <span className="leading-tight">
+                            <span className="font-medium">{item.label}</span>
+                            <span className="block text-[10.5px] text-slate-400 dark:text-slate-500">
+                              {item.hint}
+                            </span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+
+                    {/* Column 2: Details & Security */}
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                        세부 표시 · 링크 · 개인정보
+                      </div>
+                      <label
+                        className={`flex items-start gap-2 text-xs select-none ${
+                          htmlOptions.includeIssueList
+                            ? 'text-slate-700 dark:text-slate-200 cursor-pointer'
+                            : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={!htmlOptions.includeIssueList}
+                          checked={effLinks}
+                          onChange={(e) =>
+                            updateHtmlOption('includeIssueLinks', e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-blue-600 disabled:opacity-50"
+                        />
+                        <span className="leading-tight">
+                          <span className="font-medium">이슈 Key 하이퍼링크</span>
+                          <span className="block text-[10.5px] text-slate-400 dark:text-slate-500">
+                            끄면 &lt;a&gt; 링크와 Jira URL 완전 제거
+                          </span>
+                        </span>
+                      </label>
+                      <label
+                        className={`flex items-start gap-2 text-xs select-none ${
+                          htmlOptions.includeIssueList
+                            ? 'text-slate-700 dark:text-slate-200 cursor-pointer'
+                            : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={!htmlOptions.includeIssueList}
+                          checked={htmlOptions.includeIssueList && htmlOptions.includeDecisionTrace}
+                          onChange={(e) =>
+                            updateHtmlOption('includeDecisionTrace', e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-blue-600 disabled:opacity-50"
+                        />
+                        <span className="leading-tight">
+                          <span className="font-medium">판정 근거 열</span>
+                          <span className="block text-[10.5px] text-slate-400 dark:text-slate-500">
+                            끄면 근거 열과 검토 메모 제거
+                          </span>
+                        </span>
+                      </label>
+                      <label
+                        className={`flex items-start gap-2 text-xs select-none ${
+                          htmlOptions.includeIssueList
+                            ? 'text-slate-700 dark:text-slate-200 cursor-pointer'
+                            : 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={!htmlOptions.includeIssueList}
+                          checked={
+                            htmlOptions.includeIssueList && htmlOptions.includeStatusResolution
+                          }
+                          onChange={(e) =>
+                            updateHtmlOption('includeStatusResolution', e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-blue-600 disabled:opacity-50"
+                        />
+                        <span className="leading-tight">
+                          <span className="font-medium">상태 / 해결책 열</span>
+                          <span className="block text-[10.5px] text-slate-400 dark:text-slate-500">
+                            끄면 원문 상태·해결책 값 제거
+                          </span>
+                        </span>
+                      </label>
+                      <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={htmlOptions.includeAssignee}
+                          onChange={(e) =>
+                            updateHtmlOption('includeAssignee', e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-blue-600"
+                        />
+                        <span className="leading-tight">
+                          <span className="font-medium">담당자 · 보고자 정보</span>
+                          <span className="block text-[10.5px] text-slate-400 dark:text-slate-500">
+                            끄면 이름과 담당자/보고자 탭 제거
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+
+                    {/* Column 3: UI Controls & Defaults */}
+                    <div className="space-y-2.5">
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                          화면 도구 · 내비게이션
+                        </div>
+                        {(
+                          [
+                            ['includeNavBar', '섹션 이동 바'],
+                            ['includeServiceFilter', '상단 서비스 필터 바'],
+                            ['includeThemeToggle', '다크/라이트 전환 버튼'],
+                            ['includePrintButton', '인쇄 / PDF 버튼'],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <label
+                            key={key}
+                            className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer select-none"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={htmlOptions[key]}
+                              onChange={(e) => updateHtmlOption(key, e.target.checked)}
+                              className="rounded border-slate-300 dark:border-slate-600 accent-blue-600"
+                            />
+                            <span className="font-medium">{label}</span>
+                          </label>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <div>
+                          <label
+                            htmlFor="html-opt-barmode"
+                            className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1"
+                          >
+                            기본 막대 모드
+                          </label>
+                          <select
+                            id="html-opt-barmode"
+                            value={htmlOptions.defaultBarMode}
+                            onChange={(e) =>
+                              updateHtmlOption(
+                                'defaultBarMode',
+                                e.target.value as 'simple' | 'detail'
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] text-slate-800 dark:text-slate-100"
+                          >
+                            <option value="simple">3색 (요약)</option>
+                            <option value="detail">6색 (세부)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="html-opt-theme"
+                            className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1"
+                          >
+                            저장 테마
+                          </label>
+                          <select
+                            id="html-opt-theme"
+                            value={htmlOptions.themeMode}
+                            onChange={(e) =>
+                              updateHtmlOption(
+                                'themeMode',
+                                e.target.value as 'auto' | 'dark' | 'light'
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] text-slate-800 dark:text-slate-100"
+                          >
+                            <option value="auto">현재 앱 ({isDark ? '다크' : '라이트'})</option>
+                            <option value="light">라이트 고정</option>
+                            <option value="dark">다크 고정</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-100 dark:border-slate-800/80">
               <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -2888,7 +3363,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     1. 진성 이슈로 포함되는 값 · 조합
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                    {result.totals.valid}건 ({result.totals.validRate}%)
+                    {result.totals.valid}건 (전체 대비 {result.totals.validRate}% · 확정 건 기준 {result.totals.decidedValidRate}%)
                   </span>
                 </div>
                 <p className="text-slate-600 dark:text-slate-300">
@@ -2923,7 +3398,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     2. 가성 이슈로 포함되는 값 · 조합
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-400">
-                    {result.totals.falseTotal}건 ({result.totals.falseRate}%)
+                    {result.totals.falseTotal}건 (전체 대비 {result.totals.falseRate}%)
                   </span>
                 </div>
                 <div className="space-y-2 text-slate-600 dark:text-slate-300">
@@ -3053,7 +3528,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                         (해결책 빈값 {criteriaGuide.closedEmptyResCount}건)
                       </span>
                     )}
-                    : 해결책 없이 Closed된 건의 처리 원칙과, 진성률 계산 시 오픈이슈({result.totals.pending}건)를 전체 분모에 넣을지 확정 건(진성+가성)만 분모로 쓸지 확인이 필요합니다.
+                    : 해결책 없이 Closed된 건의 처리 원칙을 정하세요. 리포트에는 <strong>진성률(전체 대비)</strong> = 진성 ÷ 전체와 <strong>진성률(확정 건 기준)</strong> = 진성 ÷ (진성+가성, 오픈이슈 {result.totals.pending}건·확인 필요 {result.totals.review}건 제외)를 함께 표시합니다.
                   </li>
                 </ul>
               </div>
