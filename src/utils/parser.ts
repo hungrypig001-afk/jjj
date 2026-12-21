@@ -123,8 +123,8 @@ export const JIRA_FIELD_GLOSSARY: JiraFieldEntry[] = [
   { en: 'Resolution', ko: '해결책', role: 'resolution' },
   { en: 'Priority', ko: '우선순위', role: 'priority' },
   { en: 'Assignee', ko: '담당자', role: 'assignee' },
-  { en: 'Reporter', ko: '보고자' },
-  { en: 'Creator', ko: '생성자' },
+  { en: 'Reporter', ko: '보고자', role: 'reporter' },
+  { en: 'Creator', ko: '생성자', role: 'reporter' },
   { en: 'Created', ko: '생성일', role: 'created' },
   { en: 'Updated', ko: '수정일', role: 'updated' },
   { en: 'Last Viewed', ko: '마지막 조회일' },
@@ -213,7 +213,7 @@ const ROLE_PATTERNS: RolePatternDef[] = [
     loose: [/^ticket\s*id$/i, /^issue\s*id$/i, /^이슈\s*id$/i, /^id$/i],
     exclude: [
       /assignee|reporter|creator|project|parent|sprint|component|version|label|status|account|external|custom/i,
-      /담당자|보고자|생성자|작성자|프로젝트|상위|스프린트|구성\s*요소|컴포넌트|레이블|라벨|상태/,
+      /담당자|개발자|어싸이니|처리자|보고자|리포터|등록자|제보자|생성자|작성자|프로젝트|상위|스프린트|구성\s*요소|컴포넌트|레이블|라벨|상태/,
     ],
   },
   {
@@ -230,7 +230,7 @@ const ROLE_PATTERNS: RolePatternDef[] = [
       /^작성\s*(일|일시|날짜)$/i,
     ],
     loose: [/created/i, /만든\s*(날|시)/],
-    exclude: [/creator|reporter|account|생성자|만든\s*사람|작성자|보고자/i],
+    exclude: [/creator|reporter|account|생성자|만든\s*사람|작성자|보고자|리포터|등록자|제보자/i],
   },
   {
     role: 'updated',
@@ -334,10 +334,29 @@ const ROLE_PATTERNS: RolePatternDef[] = [
     exclude: [/\bid\b|lead|리드|책임자/i],
   },
   {
+    role: 'reporter',
+    exact: [
+      /^reporter$/i,
+      /^보고자$/i,
+      /^리포터$/i,
+      /^등록자$/i,
+      /^제보자$/i,
+      /^작성자$/i,
+      /^creator$/i,
+      /^생성자$/i,
+    ],
+    loose: [/reporter/i, /보고자|리포터/],
+    exclude: [
+      /\bid\b|account|email|이메일|아이디|계정|assignee|담당자|개발자|어싸이니|처리자|lead|책임자|\bdate\b|\btime\b|날짜|일시|생성일|등록일|작성일/i,
+    ],
+  },
+  {
     role: 'assignee',
-    exact: [/^assignee$/i, /^담당자$/i, /^처리자$/i],
-    loose: [/assignee/i],
-    exclude: [/\bid\b|account|email|이메일|아이디|계정|reporter|보고자|creator|생성자|lead|책임자/i],
+    exact: [/^assignee$/i, /^담당자$/i, /^개발자$/i, /^어싸이니$/i, /^처리자$/i],
+    loose: [/assignee/i, /담당자|개발자|어싸이니/],
+    exclude: [
+      /\bid\b|account|email|이메일|아이디|계정|reporter|보고자|리포터|creator|생성자|작성자|등록자|제보자|lead|책임자/i,
+    ],
   },
   {
     role: 'linkedIssues',

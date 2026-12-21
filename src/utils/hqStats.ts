@@ -95,7 +95,16 @@ const HIGH_PRIORITY_TOKENS = [
   'p1',
 ];
 
-const REPORTER_HEADER_ALIASES = ['reporter', '보고자', 'creator', '생성자', '작성자'];
+const REPORTER_HEADER_ALIASES = [
+  'reporter',
+  '보고자',
+  '리포터',
+  '등록자',
+  '제보자',
+  '작성자',
+  'creator',
+  '생성자',
+];
 
 export function getPriorityRank(label: string): number {
   const norm = label.trim().toLowerCase();
@@ -159,6 +168,9 @@ export function computeLeadTimeDays(issue: AnalyzedIssue): number | null {
 }
 
 export function getReporterValue(issue: AnalyzedIssue): string {
+  if (issue.reporter && issue.reporter.trim()) {
+    return issue.reporter.trim();
+  }
   const entries = Object.entries(issue.rawRow || {});
   for (const [k, v] of entries) {
     const norm = k.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -301,12 +313,11 @@ export function getAvailableDimensionTabs(
   issues: AnalyzedIssue[]
 ): Array<{ id: DimensionKey; label: string }> {
   const candidates: Array<{ id: DimensionKey; label: string }> = [
-    { id: 'assignee', label: '담당자' },
+    { id: 'reporter', label: '보고자' },
     { id: 'priority', label: '우선순위' },
     { id: 'issueType', label: '이슈 유형' },
     { id: 'component', label: '구성 요소' },
     { id: 'labels', label: '레이블' },
-    { id: 'reporter', label: '보고자' },
   ];
   return candidates.filter((c) =>
     issues.some((it) => {

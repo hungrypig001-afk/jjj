@@ -79,6 +79,10 @@ function buildExportFilename(
   return `${parts.join('_')}.${ext}`;
 }
 
+function round1Pct(num: number, den: number): number {
+  return den > 0 ? Math.round((num / den) * 1000) / 10 : 0;
+}
+
 export function filterResultByService(
   result: AnalysisResult,
   scopeService?: string
@@ -104,7 +108,7 @@ export function filterResultByService(
   serviceMonthMetrics.forEach((m) => {
     const prev = monthlyMap.get(m.month);
     const decided = m.valid + m.falseTotal;
-    const decidedValidRate = decided > 0 ? Number(((m.valid / decided) * 100).toFixed(1)) : 0;
+    const decidedValidRate = round1Pct(m.valid, decided);
     if (!prev) {
       monthlyMap.set(m.month, {
         month: m.month,
@@ -129,11 +133,10 @@ export function filterResultByService(
       prev.unreproducible += m.unreproducible;
       prev.review += m.review;
       prev.pending += m.pending;
-      prev.validRate = prev.total > 0 ? Number(((prev.valid / prev.total) * 100).toFixed(1)) : 0;
+      prev.validRate = round1Pct(prev.valid, prev.total);
       const decTotal = prev.valid + prev.falseTotal;
-      prev.decidedValidRate = decTotal > 0 ? Number(((prev.valid / decTotal) * 100).toFixed(1)) : 0;
-      prev.falseRate =
-        prev.total > 0 ? Number(((prev.falseTotal / prev.total) * 100).toFixed(1)) : 0;
+      prev.decidedValidRate = round1Pct(prev.valid, decTotal);
+      prev.falseRate = round1Pct(prev.falseTotal, prev.total);
     }
   });
   const monthlyMetrics = Array.from(monthlyMap.values()).sort((a, b) =>
@@ -148,6 +151,8 @@ export function filterResultByService(
   let pending = 0;
   let overriddenCount = 0;
   let possibleDupCount = 0;
+  const reasonCounts = new Map<string, { category: AnalyzedIssue['category']; count: number }>();
+
   issues.forEach((i) => {
     if (i.category === 'valid') valid++;
     else if (i.category === 'duplicate') duplicate++;
@@ -157,11 +162,39 @@ export function filterResultByService(
     else if (i.category === 'pending') pending++;
     if (i.isOverridden) overriddenCount++;
     if (i.possibleDuplicateOf && i.possibleDuplicateOf.length > 0) possibleDupCount++;
+    if (
+      i.category === 'duplicate' ||
+      i.category === 'not_bug' ||
+      i.category === 'unreproducible'
+    ) {
+      const label = i.isOverridden
+        ? `수동 판단 · ${i.overrideCategory === 'duplicate' ? '중복' : i.overrideCategory === 'not_bug' ? '이슈아님' : '재현불가'}`
+        : i.decisionTrace.replace(/^(1단계|2단계)\s*/, '').replace(/^직접지정 · |^자동제안 · /, '');
+      const prev = reasonCounts.get(label);
+      if (prev) prev.count++;
+      else reasonCounts.set(label, { category: i.category, count: 1 });
+    }
   });
   const total = issues.length;
   const falseTotal = duplicate + not_bug + unreproducible;
   const nonPendingTotal = total - pending;
   const decidedTotal = valid + falseTotal;
+
+  const reasonPareto = [...reasonCounts.entries()]
+    .map(([name, info]) => ({
+      name,
+      category: info.category,
+      count: info.count,
+      percent: round1Pct(info.count, falseTotal),
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const scopedServiceRoundBundles = result.serviceRoundBundles[scopeService]
+    ? { [scopeService]: result.serviceRoundBundles[scopeService] }
+    : {};
+  const scopedPerServiceViews = result.perServiceViews[scopeService]
+    ? { [scopeService]: result.perServiceViews[scopeService] }
+    : {};
 
   return {
     ...result,
@@ -172,6 +205,10 @@ export function filterResultByService(
     serviceMetrics,
     serviceMonthMetrics,
     monthlyMetrics,
+    serviceRoundBundles: scopedServiceRoundBundles,
+    serviceDiagnoses: result.serviceDiagnoses.filter((d) => d.service === scopeService),
+    perServiceViews: scopedPerServiceViews,
+    reasonPareto,
     warnings: result.warnings.filter((w) => w.service === scopeService),
     totals: {
       total,
@@ -184,10 +221,10 @@ export function filterResultByService(
       pending,
       nonPendingTotal,
       roundTotal: roundMetrics.length,
-      validRate: total > 0 ? Number(((valid / total) * 100).toFixed(1)) : 0,
-      falseRate: total > 0 ? Number(((falseTotal / total) * 100).toFixed(1)) : 0,
+      validRate: round1Pct(valid, total),
+      falseRate: round1Pct(falseTotal, total),
       decidedTotal,
-      decidedValidRate: decidedTotal > 0 ? Number(((valid / decidedTotal) * 100).toFixed(1)) : 0,
+      decidedValidRate: round1Pct(valid, decidedTotal),
       overriddenCount,
       possibleDupCount,
     },
@@ -679,7 +716,7 @@ function buildDetailedIssuesSheet(
     { header: '해결책', role: 'meta', minWidth: 14 },
     { header: '유형', role: 'meta', minWidth: 11 },
     { header: '라벨', role: 'meta', minWidth: 14 },
-    { header: '담당자', role: 'meta', minWidth: 11 },
+    { header: '보고자', role: 'meta', minWidth: 11 },
     { header: '적용 기준', role: 'meta', minWidth: 18 },
   ];
   const rows: XlsxCellInput[][] = issues.map((i) => {
@@ -716,11 +753,71 @@ function buildDetailedIssuesSheet(
       i.resolution,
       i.issueType,
       i.labels,
-      i.assignee,
+      getReporterValue(i),
       i.criteriaLabel,
     ];
   });
   return { name: sheetName, columns, rows };
+}
+
+export type XlsxExportKind =
+  | 'rounds'
+  | 'monthly'
+  | 'services'
+  | 'issues'
+  | 'unified';
+
+export async function buildExportXlsxBuffer(
+  kind: XlsxExportKind,
+  result: AnalysisResult,
+  scopeService?: string
+): Promise<{ buffer: ArrayBuffer; filename: string }> {
+  const scoped = filterResultByService(result, scopeService);
+  if (kind === 'rounds') {
+    return {
+      buffer: await buildXlsxBuffer([buildRoundSummarySheet(scoped)]),
+      filename: buildExportFilename('jira_qa_round_summary', 'xlsx', scoped, scopeService),
+    };
+  }
+  if (kind === 'monthly') {
+    return {
+      buffer: await buildXlsxBuffer([buildMonthlySummarySheet(scoped)]),
+      filename: buildExportFilename('jira_service_monthly_summary', 'xlsx', scoped, scopeService),
+    };
+  }
+  if (kind === 'services') {
+    return {
+      buffer: await buildXlsxBuffer([buildServiceTotalsSheet(scoped)]),
+      filename: buildExportFilename('jira_service_totals', 'xlsx', scoped, scopeService),
+    };
+  }
+  if (kind === 'issues') {
+    return {
+      buffer: await buildXlsxBuffer([buildDetailedIssuesSheet(scoped.issues, '전체 이슈 상세')]),
+      filename: buildExportFilename('jira_classified_issues_detail', 'xlsx', scoped, scopeService),
+    };
+  }
+  return {
+    buffer: await buildXlsxBuffer([
+      buildServiceTotalsSheet(scoped),
+      buildRoundSummarySheet(scoped),
+      buildMonthlySummarySheet(scoped),
+      buildDetailedIssuesSheet(scoped.issues, '전체 이슈 상세'),
+    ]),
+    filename: buildExportFilename('jira_qa_full_report', 'xlsx', scoped, scopeService),
+  };
+}
+
+export async function buildFilteredIssuesXlsxBuffer(
+  issues: AnalyzedIssue[],
+  scopeLabel?: string
+): Promise<{ buffer: ArrayBuffer; filename: string }> {
+  const token = scopeLabel ? sanitizeFilenameToken(scopeLabel) : '';
+  const filename = token ? `jira_filtered_issues_${token}.xlsx` : 'jira_filtered_issues.xlsx';
+  return {
+    buffer: await buildXlsxBuffer([buildDetailedIssuesSheet(issues, '필터 이슈 목록')]),
+    filename,
+  };
 }
 
 export function downloadRoundSummaryXLSX(result: AnalysisResult, scopeService?: string) {
@@ -934,7 +1031,7 @@ export function downloadDetailedIssuesCSV(result: AnalysisResult, scopeService?:
       '해결책',
       '유형',
       '라벨',
-      '담당자',
+      '보고자',
       '적용 기준',
     ],
   ];
@@ -954,7 +1051,7 @@ export function downloadDetailedIssuesCSV(result: AnalysisResult, scopeService?:
       i.resolution,
       i.issueType,
       i.labels,
-      i.assignee,
+      getReporterValue(i),
       i.criteriaLabel,
     ]);
   });
@@ -1018,13 +1115,13 @@ export function buildMarkdownReport(
       `| ${s.service} | ${s.roundCount}차 | ${s.total} | ${s.valid} | ${s.duplicate} | ${s.not_bug} | ${s.unreproducible} | ${s.falseTotal} | ${s.review} | ${s.pending} | ${s.validRate}% | ${s.decidedValidRate}% | ${s.falseRate}% | ${s.criteriaLabel} |`
     );
   });
-  if (availDims.some((d) => d.id === 'assignee')) {
-    const asg = buildDimensionStats(result.issues, 'assignee', 'total', result.services);
+  if (availDims.some((d) => d.id === 'reporter')) {
+    const rep = buildDimensionStats(result.issues, 'reporter', 'total', result.services);
     lines.push('');
-    lines.push('#### 2. 전체 담당자 순위 (상위 10명)');
-    lines.push('| 순위 | 담당자 | 서비스 | 전체 | 진성 이슈 | 가성 합계 | 진성률(전체 대비) | 진성률(확정 건 기준) | 평균 처리일 |');
+    lines.push('#### 2. 전체 보고자 순위 (상위 10명)');
+    lines.push('| 순위 | 보고자 | 서비스 | 전체 | 진성 이슈 | 가성 합계 | 진성률(전체 대비) | 진성률(확정 건 기준) | 평균 처리일 |');
     lines.push('| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |');
-    asg.global.slice(0, 10).forEach((r) => {
+    rep.global.slice(0, 10).forEach((r) => {
       lines.push(
         `| ${r.rank > 0 ? `#${r.rank}` : '-'} | ${r.label} | ${r.services.join(', ')} | ${r.total} | ${r.valid} | ${r.falseTotal} | ${r.validRate}% | ${r.decidedValidRate}% | ${r.avgLeadDays !== null ? `${r.avgLeadDays}일` : '-'} |`
       );
@@ -1166,7 +1263,7 @@ export function buildStandaloneHTMLReport(
       key: 'breakdown',
       enabled: opts.includeBreakdown,
       id: 'sec-breakdown',
-      navLabel: effAssignee ? '담당자 · 우선순위' : '세부 집계',
+      navLabel: effAssignee ? '보고자 · 우선순위' : '세부 집계',
     },
     { key: 'roundTable', enabled: opts.includeRoundTable, id: 'sec-round-table', navLabel: '차수 집계표' },
     { key: 'list', enabled: opts.includeIssueList, id: 'sec-list', navLabel: '이슈 목록' },
@@ -1237,7 +1334,6 @@ export function buildStandaloneHTMLReport(
         row.comp = i.component || '';
         row.lbl = i.labels || '';
         if (effAssignee) {
-          row.asg = i.assignee || '';
           row.rep = getReporterValue(i);
         }
       }
@@ -1684,7 +1780,10 @@ ${visibleSections.length > 0 ? `<main class="main">
             <span class="card-title">월별 진성 · 가성 이슈 추이</span>
             <div class="legend" id="monthLegend"></div>
           </div>
-          <div class="seg-ctrl" id="modeToggleMonth"></div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <div class="seg-ctrl" id="rateToggleMonth"></div>
+            <div class="seg-ctrl" id="modeToggleMonth"></div>
+          </div>
         </div>
         <div class="chart-scroll" id="monthChartWrap" style="margin-top:auto"></div>
       </div>
@@ -1741,7 +1840,10 @@ ${visibleSections.length > 0 ? `<main class="main">
           <span class="card-sub" id="roundChartMeta"></span>
           <div class="legend" id="roundLegend"></div>
         </div>
-        <div class="seg-ctrl" id="modeToggleRound"></div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <div class="seg-ctrl" id="rateToggleRound"></div>
+          <div class="seg-ctrl" id="modeToggleRound"></div>
+        </div>
       </div>
       <div class="chart-scroll" id="roundChartWrap" style="margin-top:auto"></div>
     </div>
@@ -1778,7 +1880,7 @@ ${visibleSections.length > 0 ? `<main class="main">
     <div class="sec-hd">
       <div class="sec-title-wrap">
         <span class="sec-num mono">${secNumMap.breakdown}</span>
-        <h2 class="sec-title">${effAssignee ? '담당자 · 우선순위 세부 집계' : '우선순위 · 유형 세부 집계'}</h2>
+        <h2 class="sec-title">${effAssignee ? '보고자 · 우선순위 세부 집계' : '우선순위 · 유형 세부 집계'}</h2>
       </div>
       <span class="sec-desc">${opts.includeIssueList ? '행을 클릭하면 해당 조건의 이슈 목록으로 이동합니다.' : '유형·우선순위·구성 요소별 세부 집계입니다.'}</span>
     </div>
@@ -1833,7 +1935,7 @@ ${visibleSections.length > 0 ? `<main class="main">
         <input class="inp" id="fltQ" type="text" placeholder="${[
           'Key',
           '제목',
-          ...(effAssignee ? ['담당자'] : []),
+          ...(effAssignee ? ['보고자'] : []),
           '우선순위',
           ...(effDecisionTrace ? ['근거'] : []),
         ].join(' · ')} 검색">
@@ -1878,8 +1980,8 @@ ${visibleSections.length > 0 ? `<main class="main">
     else if(i.cat==='unreproducible'){CAT_COUNTS.unreproducible++;CAT_COUNTS.false++;}
     else if(i.cat==='review')CAT_COUNTS.review++;
     else CAT_COUNTS.pending++;
-    const parts=[i.key,i.sum,i.svc,i.rname,i.pri,i.lbl,i.comp];
-    if(OPTS.assignee){parts.push(i.asg,i.rep);}
+    const parts=[i.key,i.sum,i.svc,i.rname,i.pri,i.type,i.lbl,i.comp];
+    if(OPTS.assignee){parts.push(i.rep);}
     if(OPTS.statusRes){parts.push(i.st,i.res);}
     if(OPTS.decisionTrace){parts.push(i.trace);}
     i._q=parts.join(' ').toLowerCase();
@@ -1888,7 +1990,8 @@ ${visibleSections.length > 0 ? `<main class="main">
   const state={
     service:'__all__',
     barMode:${safeJsonForScript(opts.defaultBarMode)},
-    dim:${safeJsonForScript(effAssignee ? 'asg' : 'pri')},
+    rateMetric:'validRate',
+    dim:${safeJsonForScript(effAssignee ? 'rep' : 'pri')},
     dimScope:'all',
     dimSort:'total',
     roundGroup:'service',
@@ -1917,7 +2020,7 @@ ${visibleSections.length > 0 ? `<main class="main">
     return first?first.id:'';
   };
   const snapState=sec=>({
-    service:state.service,barMode:state.barMode,dim:state.dim,dimScope:state.dimScope,
+    service:state.service,barMode:state.barMode,rateMetric:state.rateMetric,dim:state.dim,dimScope:state.dimScope,
     dimSort:state.dimSort,roundGroup:state.roundGroup,heatMode:state.heatMode,
     listCat:state.listCat,listSvc:state.listSvc,listRnd:state.listRnd,listMon:state.listMon,
     listHi:state.listHi,listPage:state.listPage,listPageSize:state.listPageSize,sec:sec||getActiveSec()
@@ -1992,7 +2095,15 @@ ${visibleSections.length > 0 ? `<main class="main">
       ['lowest','trivial','매우 낮음','최하','p5'],
     ];
     for(let i=0;i<groups.length;i++){
-      if(groups[i].some(t=>s===t||s.includes(t)))return i;
+      if(groups[i].some(t=>s===t))return i;
+    }
+    const subMatches=[];
+    groups.forEach((tokens,idx)=>{
+      tokens.forEach(t=>{if(t.length>1)subMatches.push({t,idx});});
+    });
+    subMatches.sort((a,b)=>b.t.length-a.t.length);
+    for(const item of subMatches){
+      if(s.includes(item.t))return item.idx;
     }
     return 100;
   };
@@ -2178,7 +2289,8 @@ ${visibleSections.length > 0 ? `<main class="main">
       xLbl.textContent=d.label;
       svg.appendChild(xLbl);
 
-      pts.push({x:cx,y:yRight(d.validRate),d});
+      const rateVal=state.rateMetric==='decidedValidRate'?d.decidedValidRate:d.validRate;
+      pts.push({x:cx,y:yRight(rateVal),d});
     });
 
     if(pts.length>1){
@@ -2210,11 +2322,20 @@ ${visibleSections.length > 0 ? `<main class="main">
       ]));
     });
     if(withRate){
-      frag.appendChild(el('span',{class:'leg-item',style:'cursor:default',title:VALID_RATE_ALL_TIP},[
-        el('i',{class:'sw-line'}),'진성률(전체 대비)'
+      const isDec=state.rateMetric==='decidedValidRate';
+      frag.appendChild(el('span',{class:'leg-item',style:'cursor:default',title:isDec?VALID_RATE_DEC_TIP:VALID_RATE_ALL_TIP},[
+        el('i',{class:'sw-line'}),isDec?'진성률(확정 건 기준)':'진성률(전체 대비)'
       ]));
     }
     return frag;
+  }
+
+  function renderRateToggle(container){
+    if(!container)return;
+    container.textContent='';
+    [{id:'validRate',l:'전체 기준',t:VALID_RATE_ALL_TIP},{id:'decidedValidRate',l:'확정 건 기준',t:VALID_RATE_DEC_TIP}].forEach(opt=>{
+      container.appendChild(el('button',{type:'button',class:'seg-btn'+(state.rateMetric===opt.id?' active':''),title:opt.t,text:opt.l,onClick:()=>{state.rateMetric=opt.id;renderMonthlySection(getScoped());renderRoundsSection(getScoped());pushHist();}}));
+    });
   }
 
   function renderModeToggle(container){
@@ -2340,6 +2461,7 @@ ${visibleSections.length > 0 ? `<main class="main">
 
   function renderMonthlySection(sc){
     if(!OPTS.monthly||!document.getElementById('modeToggleMonth'))return;
+    renderRateToggle(document.getElementById('rateToggleMonth'));
     renderModeToggle(document.getElementById('modeToggleMonth'));
     const ml=document.getElementById('monthLegend');
     ml.textContent='';ml.appendChild(buildLegend(sc,true));
@@ -2359,7 +2481,7 @@ ${visibleSections.length > 0 ? `<main class="main">
       rsw.appendChild(el('div',{class:'empty-state',text:'분류된 가성 이슈가 없습니다.'}));
     }else{
       const list=el('div',{class:'reason-list'});
-      sc.reasons.slice(0,8).forEach(r=>{
+      sc.reasons.slice(0,6).forEach(r=>{
         const col=r.cat==='duplicate'?'var(--dup)':r.cat==='unreproducible'?'var(--unrep)':'var(--false)';
         list.appendChild(el('div',{class:'reason-row','data-tip':r.name+'\\n'+r.count+'건 (가성 전체 '+sc.falseTotal+'건 중 '+r.pct+'%)'},[
           el('div',{class:'reason-top'},[el('span',{text:r.name,style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap'}),el('span',{class:'mono'},[el('strong',{style:'color:var(--text)',text:r.count+'건'}),' · '+r.pct+'%'])]),
@@ -2383,7 +2505,7 @@ ${visibleSections.length > 0 ? `<main class="main">
       const rv=sl.filter(i=>i.cat==='review').length;
       const pd=sl.filter(i=>i.cat==='pending').length;
       return {svc,rounds:rds,total:sl.length,valid:v,falseTotal:d+n+u,duplicate:d,not_bug:n,unreproducible:u,review:rv,pending:pd,validRate:pct(v,sl.length),decidedValidRate:pct(v,v+d+n+u),crit:DATA.serviceCriteria[svc]||''};
-    }).filter(x=>x.total>0).sort((a,b)=>b.total-a.total);
+    }).filter(x=>x.total>0).sort((a,b)=>b.total-a.total||a.svc.localeCompare(b.svc,'ko'));
 
     const sw=document.getElementById('svcChartWrap');sw.textContent='';
     const maxSvc=Math.max(1,...svcAgg.map(x=>x.total));
@@ -2442,6 +2564,7 @@ ${visibleSections.length > 0 ? `<main class="main">
 
   function renderRoundsSection(sc){
     if(!OPTS.rounds||!document.getElementById('modeToggleRound'))return;
+    renderRateToggle(document.getElementById('rateToggleRound'));
     renderModeToggle(document.getElementById('modeToggleRound'));
     const rl=document.getElementById('roundLegend');
     rl.textContent='';rl.appendChild(buildLegend(sc,true));
@@ -2673,10 +2796,9 @@ ${visibleSections.length > 0 ? `<main class="main">
   function renderBreakdown(sc){
     if(!OPTS.breakdown||!document.getElementById('dimTabs'))return;
     const candidates=[
-      ...(OPTS.assignee?[{id:'asg',l:'담당자'}]:[]),
+      ...(OPTS.assignee?[{id:'rep',l:'보고자'}]:[]),
       {id:'pri',l:'우선순위'},{id:'type',l:'이슈 유형'},
-      {id:'comp',l:'구성 요소'},{id:'lbl',l:'레이블'},
-      ...(OPTS.assignee?[{id:'rep',l:'보고자'}]:[])
+      {id:'comp',l:'구성 요소'},{id:'lbl',l:'레이블'}
     ].filter(c=>sc.issues.some(it=>extractDimVals(it,c.id).some(v=>v&&v!=='(미지정)')));
     if(sc.reasons.length>0)candidates.push({id:'reasons',l:'가성 사유'});
     if(!candidates.some(c=>c.id===state.dim))state.dim=candidates[0]?candidates[0].id:'reasons';
@@ -2743,7 +2865,7 @@ ${visibleSections.length > 0 ? `<main class="main">
       tbl.appendChild(el('thead',null,[headTr]));
 
       const tb=el('tbody');
-      rows.slice(0,25).forEach(r=>{
+      rows.slice(0,20).forEach(r=>{
         const open=r.review+r.pending;
         const tr=el('tr',{class:r.isUn?'':'clickable',style:r.isUn?'opacity:0.65':'',onClick:()=>{if(!r.isUn)jumpToList({svc:state.service==='__all__'?'':state.service,q:r.label});}});
         if(!isPri)tr.appendChild(el('td',{class:'center mono bold',style:r.rank>0&&r.rank<=3?'color:var(--accent)':'color:var(--muted)',text:r.rank>0?r.rank:'—'}));
@@ -2960,6 +3082,9 @@ ${visibleSections.length > 0 ? `<main class="main">
       if(state.listHi&&!i.hi)return false;
       if(q&&!i._q.includes(q))return false;
       return true;
+    }).sort((a,b)=>{
+      const dc=(b.day||'').localeCompare(a.day||'','ko');
+      return dc!==0?dc:(String(a.key||'')).localeCompare(String(b.key||''),'ko');
     });
 
     const pageSize=state.listPageSize||100;
@@ -2988,7 +3113,7 @@ ${visibleSections.length > 0 ? `<main class="main">
     }
     const tbl=el('table');
     const htr=el('tr');
-    const headers=['서비스','차수','기준일','Key','분류','제목',OPTS.assignee?'담당 · 우선순위':'우선순위'];
+    const headers=['서비스','차수','기준일','Key','분류','제목',OPTS.assignee?'보고자 · 우선순위':'우선순위'];
     if(OPTS.statusRes)headers.push('상태 / 해결책');
     if(OPTS.decisionTrace)headers.push('판정 근거');
     headers.forEach(h=>htr.appendChild(el('th',{class:'left',text:h})));
@@ -3010,7 +3135,7 @@ ${visibleSections.length > 0 ? `<main class="main">
       tr.appendChild(el('td',{class:'left',style:'color:'+catCol+';font-weight:700'},[CAT_LABEL[i.cat]||i.cat,i.ovr?el('span',{class:'ovr-tag',text:'수동'}):null]));
       tr.appendChild(el('td',{class:'left',style:'max-width:260px;overflow:hidden;text-overflow:ellipsis'},[i.sum,(OPTS.decisionTrace&&i.revNote)?el('div',{style:'font-size:10px;color:var(--review)',text:i.revNote}):null]));
       if(OPTS.assignee){
-        tr.appendChild(el('td',{class:'left'},[i.asg||'—',i.pri?el('span',{style:'color:'+(i.hi?'var(--false)':'var(--muted)')+';font-weight:'+(i.hi?'600':'400'),text:' · '+i.pri}):null]));
+        tr.appendChild(el('td',{class:'left'},[i.rep||'—',i.pri?el('span',{style:'color:'+(i.hi?'var(--false)':'var(--muted)')+';font-weight:'+(i.hi?'600':'400'),text:' · '+i.pri}):null]));
       }else{
         tr.appendChild(el('td',{class:'left'},[i.pri?el('span',{style:'color:'+(i.hi?'var(--false)':'var(--muted)')+';font-weight:'+(i.hi?'600':'400'),text:i.pri}):'—']));
       }
@@ -3133,6 +3258,7 @@ ${visibleSections.length > 0 ? `<main class="main">
     isPopping=true;
     state.service=snap.service||'__all__';
     state.barMode=snap.barMode||state.barMode;
+    state.rateMetric=snap.rateMetric||'validRate';
     state.dim=snap.dim||state.dim;
     state.dimScope=snap.dimScope||'all';
     state.dimSort=snap.dimSort||'total';

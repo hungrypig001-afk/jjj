@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { ParsedDataset, CriteriaState } from '../src/types/jira';
 import { createDefaultCriteriaState, runAnalysis, suggestStrictVerdict } from '../src/utils/engine';
-import { buildDimensionStats, computeLeadTimeDays, getPriorityRank } from '../src/utils/hqStats';
+import {
+  buildDimensionStats,
+  computeLeadTimeDays,
+  getAvailableDimensionTabs,
+  getPriorityRank,
+} from '../src/utils/hqStats';
+import { autoMapColumns, parseDatasetConfig } from '../src/utils/parser';
 import { buildMarkdownReport } from '../src/utils/exporter';
+import { createSixServiceSampleDatasets } from '../src/utils/sampleData';
 
 function makeDataset(partial: Partial<ParsedDataset> & Pick<ParsedDataset, 'id' | 'serviceName' | 'headers' | 'rows' | 'mapping'>): ParsedDataset {
   return {
@@ -339,8 +346,8 @@ describe('Item 6: decidedValidRate and denominator labeling', () => {
     const ds = makeDataset({
       id: 'ds-rate',
       serviceName: '결제',
-      headers: ['Issue key', 'Summary', 'Status', 'Resolution', 'Created', 'Assignee'],
-      mapping: { key: 0, summary: 1, status: 2, resolution: 3, created: 4, assignee: 5 },
+      headers: ['Issue key', 'Summary', 'Status', 'Resolution', 'Created', 'Reporter'],
+      mapping: { key: 0, summary: 1, status: 2, resolution: 3, created: 4, reporter: 5 },
       rows: [
         ['PAY-1', 'Valid1', 'Done', 'Fixed', '2026-03-01', 'Alice'],
         ['PAY-2', 'Dup1', 'Closed', 'Duplicate', '2026-03-02', 'Alice'],
@@ -367,7 +374,7 @@ describe('Item 6: decidedValidRate and denominator labeling', () => {
     expect(result.roundMetrics[0].decidedValidRate).toBe(50);
     expect(result.monthlyMetrics[0].decidedValidRate).toBe(50);
 
-    const dims = buildDimensionStats(result.issues, 'assignee', 'total', result.services);
+    const dims = buildDimensionStats(result.issues, 'reporter', 'total', result.services);
     expect(dims.global[0].validRate).toBe(25);
     expect(dims.global[0].decidedValidRate).toBe(50);
 
@@ -375,5 +382,273 @@ describe('Item 6: decidedValidRate and denominator labeling', () => {
     expect(md).toContain('진성률(전체 대비)');
     expect(md).toContain('진성률(확정 건 기준)');
     expect(md).toContain('가성률(전체 대비)');
+    expect(md).toContain('전체 보고자 순위');
   });
 });
+
+describe('Step 2 per-issue overrides inside ComboGroup', () => {
+  test('applies criteriaState.issueOverrides to individual Jira issues, group metadata, totals, and clears review blockers', () => {
+    const ds = makeDataset({
+      id: 'ds-sub',
+      serviceName: '결제',
+      headers: ['Issue key', 'Summary', 'Status', 'Resolution', 'Created'],
+      mapping: { key: 0, summary: 1, status: 2, resolution: 3, created: 4 },
+      rows: [
+        ['PAY-1', 'Actual bug 1', 'Done', 'Fixed', '2026-03-01'],
+        ['PAY-2', 'Actually not a bug', 'Done', 'Fixed', '2026-03-02'],
+        ['PAY-3', 'Actual bug 2', 'Done', 'Fixed', '2026-03-03'],
+        ['PAY-4', 'Ambiguous QA issue', 'QA Testing', 'Unresolved', '2026-03-04'],
+      ],
+    });
+
+    const baseResult = runAnalysis({
+      datasets: [ds],
+      serviceGroupMode: 'dataset_name',
+      prefixNames: {},
+      criteriaState: makeComboCriteria(),
+      fromMonth: '2026-03',
+      toMonth: '2026-03',
+      dateBasis: 'created',
+      overrides: {},
+    });
+
+    const pay2 = baseResult.issues.find((i) => i.key === 'PAY-2')!;
+    const pay4 = baseResult.issues.find((i) => i.key === 'PAY-4')!;
+    expect(baseResult.totals.valid).toBe(3);
+    expect(baseResult.totals.review).toBe(1);
+
+    const criteriaWithSubOverrides = makeComboCriteria();
+    criteriaWithSubOverrides.issueOverrides = {
+      [pay2.uid]: 'not_bug',
+      [pay4.uid]: 'pending',
+    };
+
+    const updated = runAnalysis({
+      datasets: [ds],
+      serviceGroupMode: 'dataset_name',
+      prefixNames: {},
+      criteriaState: criteriaWithSubOverrides,
+      fromMonth: '2026-03',
+      toMonth: '2026-03',
+      dateBasis: 'created',
+      overrides: {},
+    });
+
+    expect(updated.totals.valid).toBe(2);
+    expect(updated.totals.not_bug).toBe(1);
+    expect(updated.totals.falseTotal).toBe(1);
+    expect(updated.totals.pending).toBe(1);
+    expect(updated.totals.review).toBe(0);
+    expect(updated.serviceMetrics[0].valid).toBe(2);
+    expect(updated.serviceMetrics[0].not_bug).toBe(1);
+    expect(updated.roundMetrics[0].valid).toBe(2);
+
+    const uPay1 = updated.issues.find((i) => i.key === 'PAY-1')!;
+    const uPay2 = updated.issues.find((i) => i.key === 'PAY-2')!;
+    const uPay4 = updated.issues.find((i) => i.key === 'PAY-4')!;
+    expect(uPay1.category).toBe('valid');
+    expect(uPay2.autoCategory).toBe('not_bug');
+    expect(uPay2.category).toBe('not_bug');
+    expect(uPay2.groupCategory).toBe('valid');
+    expect(uPay2.decisionTrace.startsWith('개별지정 ·')).toBe(true);
+    expect(uPay4.category).toBe('pending');
+    expect(uPay4.needsReviewFlag).toBe(false);
+
+    const fixedGroup = updated.globalComboGroups.find((g) => g.displayValues.includes('Done'))!;
+    expect(fixedGroup.verdict).toBe('valid');
+    expect(fixedGroup.individualOverrideCount).toBe(1);
+    expect(fixedGroup.verdictCounts).toEqual({ valid: 2, not_bug: 1 });
+    expect(fixedGroup.issues.find((item) => item.key === 'PAY-2')?.isIndividuallyOverridden).toBe(true);
+    expect(fixedGroup.issues.find((item) => item.key === 'PAY-2')?.groupVerdict).toBe('valid');
+    expect(fixedGroup.issues.find((item) => item.key === 'PAY-1')?.isIndividuallyOverridden).toBe(false);
+
+    const qaGroup = updated.globalComboGroups.find((g) => g.displayValues.includes('QA Testing'))!;
+    expect(qaGroup.reviewCount).toBe(0);
+    expect(qaGroup.needsReview).toBe(false);
+    expect(qaGroup.verdict).toBe('review');
+    expect(qaGroup.verdictCounts).toEqual({ pending: 1 });
+
+    // Step 4 manual override still takes precedence over Step 2 individual override
+    const withStep4Override = runAnalysis({
+      datasets: [ds],
+      serviceGroupMode: 'dataset_name',
+      prefixNames: {},
+      criteriaState: criteriaWithSubOverrides,
+      fromMonth: '2026-03',
+      toMonth: '2026-03',
+      dateBasis: 'created',
+      overrides: { [pay2.uid]: 'duplicate' },
+    });
+    const finalPay2 = withStep4Override.issues.find((i) => i.key === 'PAY-2')!;
+    expect(finalPay2.autoCategory).toBe('not_bug');
+    expect(finalPay2.category).toBe('duplicate');
+    expect(finalPay2.isOverridden).toBe(true);
+  });
+
+  test('supports individual Step 2 overrides in waterfall mode without breaking step funnel counts', () => {
+    const ds = makeDataset({
+      id: 'ds-sub-wf',
+      serviceName: '결제',
+      headers: ['Issue key', 'Summary', 'Status', 'Resolution', 'Created'],
+      mapping: { key: 0, summary: 1, status: 2, resolution: 3, created: 4 },
+      rows: [
+        ['PAY-1', 'Real Dup', 'Closed', 'Duplicate', '2026-03-01'],
+        ['PAY-2', 'Mistakenly marked Dup', 'Closed', 'Duplicate', '2026-03-02'],
+        ['PAY-3', 'Normal Valid', 'Done', 'Fixed', '2026-03-03'],
+      ],
+    });
+
+    const state = createDefaultCriteriaState();
+    state.representativeConfigured = true;
+    state.global.mode = 'waterfall';
+    state.global.waterfallOrder = 'false_first';
+    state.global.falseFields = ['role:resolution'];
+    state.global.validFields = ['role:status'];
+    state.global.falseVerdicts = { duplicate: 'duplicate' };
+    state.global.validVerdicts = { done: 'valid', closed: 'valid' };
+
+    const base = runAnalysis({
+      datasets: [ds],
+      serviceGroupMode: 'dataset_name',
+      prefixNames: {},
+      criteriaState: state,
+      fromMonth: '2026-03',
+      toMonth: '2026-03',
+      dateBasis: 'created',
+      overrides: {},
+    });
+    const pay2 = base.issues.find((i) => i.key === 'PAY-2')!;
+
+    state.issueOverrides = { [pay2.uid]: 'pending' };
+    const movedToStep2 = runAnalysis({
+      datasets: [ds],
+      serviceGroupMode: 'dataset_name',
+      prefixNames: {},
+      criteriaState: state,
+      fromMonth: '2026-03',
+      toMonth: '2026-03',
+      dateBasis: 'created',
+      overrides: {},
+    });
+
+    const wf = movedToStep2.globalWaterfall!;
+    expect(wf.step1.decidedCount).toBe(1);
+    expect(wf.step1.remainingCount).toBe(2);
+    expect(wf.step2.inputCount).toBe(2);
+  });
+
+  test('recomputes monthly, service, round, reasonPareto, and reporter stats when individual Step 2 overrides change', () => {
+    const ds = makeDataset({
+      id: 'ds-stats-recalc',
+      serviceName: '결제',
+      headers: ['Issue key', 'Summary', 'Status', 'Resolution', 'Created', 'Reporter'],
+      mapping: { key: 0, summary: 1, status: 2, resolution: 3, created: 4, reporter: 5 },
+      rows: [
+        ['PAY-1', 'Bug 1', 'Done', 'Fixed', '2026-03-01', '홍길동'],
+        ['PAY-2', 'Bug 2 changed to not bug', 'Done', 'Fixed', '2026-03-02', '홍길동'],
+      ],
+    });
+
+    const criteria = makeComboCriteria();
+    const before = runAnalysis({
+      datasets: [ds],
+      serviceGroupMode: 'dataset_name',
+      prefixNames: {},
+      criteriaState: criteria,
+      fromMonth: '2026-03',
+      toMonth: '2026-03',
+      dateBasis: 'created',
+      overrides: {},
+    });
+    expect(before.totals.validRate).toBe(100);
+    expect(before.monthlyMetrics[0].valid).toBe(2);
+    expect(before.reasonPareto.length).toBe(0);
+
+    const pay2 = before.issues.find((i) => i.key === 'PAY-2')!;
+    criteria.issueOverrides = { [pay2.uid]: 'not_bug' };
+
+    const after = runAnalysis({
+      datasets: [ds],
+      serviceGroupMode: 'dataset_name',
+      prefixNames: {},
+      criteriaState: criteria,
+      fromMonth: '2026-03',
+      toMonth: '2026-03',
+      dateBasis: 'created',
+      overrides: {},
+    });
+    expect(after.totals.valid).toBe(1);
+    expect(after.totals.falseTotal).toBe(1);
+    expect(after.totals.validRate).toBe(50);
+    expect(after.totals.decidedValidRate).toBe(50);
+    expect(after.monthlyMetrics[0].valid).toBe(1);
+    expect(after.monthlyMetrics[0].not_bug).toBe(1);
+    expect(after.serviceMetrics[0].validRate).toBe(50);
+    expect(after.serviceMonthMetrics[0].not_bug).toBe(1);
+    expect(after.roundMetrics[0].valid).toBe(1);
+    expect(after.roundMetrics[0].not_bug).toBe(1);
+    expect(after.reasonPareto).toHaveLength(1);
+    expect(after.reasonPareto[0].category).toBe('not_bug');
+
+    const reporterStats = buildDimensionStats(after.issues, 'reporter', 'total', after.services);
+    expect(reporterStats.global[0].valid).toBe(1);
+    expect(reporterStats.global[0].falseTotal).toBe(1);
+    expect(reporterStats.global[0].validRate).toBe(50);
+
+    const group = after.globalComboGroups.find((g) => g.displayValues.includes('Done'))!;
+    expect(group.issues[0].reporter).toBe('홍길동');
+  });
+});
+
+describe('Reporter & Assignee bilingual detection and sample data parity', () => {
+  test('autoMapColumns recognizes both Assignee and Reporter in Korean and English without created/key collisions', () => {
+    const koMap = autoMapColumns(['이슈 키', '등록일', '상태', '해결책', '개발자', '보고자', '요약']);
+    expect(koMap.key).toBe(0);
+    expect(koMap.created).toBe(1);
+    expect(koMap.status).toBe(2);
+    expect(koMap.resolution).toBe(3);
+    expect(koMap.assignee).toBe(4);
+    expect(koMap.reporter).toBe(5);
+    expect(koMap.summary).toBe(6);
+
+    const enMap = autoMapColumns(['Issue key', 'Created', 'Assignee', 'Reporter', 'Summary']);
+    expect(enMap.assignee).toBe(2);
+    expect(enMap.reporter).toBe(3);
+
+    const koVariantMap = autoMapColumns(['키', '생성일', '담당자', '등록자', '제목']);
+    expect(koVariantMap.created).toBe(1);
+    expect(koVariantMap.assignee).toBe(2);
+    expect(koVariantMap.reporter).toBe(3);
+  });
+
+  test('sample datasets populate Reporter (not Assignee), keep 위타짱짱맨 top reporter, and place 보고자 first without 담당자 tab', () => {
+    const sample = createSixServiceSampleDatasets();
+    const parsed = sample.datasets.map(parseDatasetConfig);
+    expect(parsed[0].headers).toContain('Reporter');
+    expect(parsed[0].headers).not.toContain('Assignee');
+    expect(parsed[0].mapping.reporter).toBeDefined();
+    expect(parsed[0].mapping.assignee).toBeUndefined();
+
+    const criteria = makeComboCriteria();
+    const result = runAnalysis({
+      datasets: parsed,
+      serviceGroupMode: 'key_prefix',
+      prefixNames: sample.prefixNames,
+      criteriaState: criteria,
+      fromMonth: '2026-01',
+      toMonth: '2026-06',
+      dateBasis: 'created',
+      overrides: {},
+    });
+
+    const tabs = getAvailableDimensionTabs(result.issues);
+    expect(tabs[0]).toEqual({ id: 'reporter', label: '보고자' });
+    expect(tabs.some((t) => t.id === 'assignee')).toBe(false);
+
+    const payIssues = result.issues.filter((i) => i.service === sample.prefixNames.PAY);
+    const payReporters = buildDimensionStats(payIssues, 'reporter', 'total', [sample.prefixNames.PAY]);
+    expect(payReporters.global[0].label).toBe('위타짱짱맨');
+  });
+});
+
+

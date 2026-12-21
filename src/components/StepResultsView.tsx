@@ -181,7 +181,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     initialNav.rateMetric === 'decidedValidRate' ? 'decidedValidRate' : 'validRate'
   );
   const [breakdownTab, setBreakdownTab] = useState<BreakdownTabId>(
-    () => (initialNav.breakdownTab as BreakdownTabId) || 'assignee'
+    () => (initialNav.breakdownTab as BreakdownTabId) || 'reporter'
   );
   const [breakdownScope, setBreakdownScope] = useState<'all' | 'byService'>(() =>
     initialNav.breakdownScope === 'byService' ? 'byService' : 'all'
@@ -385,64 +385,89 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
   }, [showCriteriaGuide]);
 
   const criteriaGuide = useMemo(() => {
-    const collectGroups = (
+    interface ComboChipEntry {
+      label: string;
+      count: number;
+      source?: 'step4' | 'step2_indiv' | 'rule';
+    }
+
+    const uidToGroup = new Map<
+      string,
+      { label: string; isIndividuallyOverridden: boolean; isWaterfall: boolean }
+    >();
+    const indexGroups = (
       groups: Array<{
         displayValues: string[];
-        count: number;
-        verdict: IssueCategory;
+        issues: Array<{
+          uid: string;
+          verdict: IssueCategory;
+          isIndividuallyOverridden: boolean;
+        }>;
       }>,
-      bucket: Map<IssueCategory, Map<string, number>>
+      isWaterfall: boolean,
+      skipPending = false
     ) => {
       for (const g of groups) {
-        const label = g.displayValues.join(' + ');
-        if (!bucket.has(g.verdict)) bucket.set(g.verdict, new Map());
-        const m = bucket.get(g.verdict)!;
-        m.set(label, (m.get(label) || 0) + g.count);
+        const baseLabel = g.displayValues.join(' + ');
+        for (const item of g.issues) {
+          if (skipPending && item.verdict === 'pending') continue;
+          uidToGroup.set(item.uid, {
+            label: item.isIndividuallyOverridden ? `${baseLabel} (개별지정)` : baseLabel,
+            isIndividuallyOverridden: item.isIndividuallyOverridden,
+            isWaterfall,
+          });
+        }
       }
     };
 
-    const bucket = new Map<IssueCategory, Map<string, number>>();
     const hasNonOverriddenService = result.serviceDiagnoses.some((d) => !d.isUsingOverride);
     if (hasNonOverriddenService) {
       if (result.globalWaterfall) {
-        collectGroups(
-          result.globalWaterfall.step1.groups.filter((g) => g.verdict !== 'pending'),
-          bucket
-        );
-        collectGroups(result.globalWaterfall.step2.groups, bucket);
+        indexGroups(result.globalWaterfall.step1.groups, true, true);
+        indexGroups(result.globalWaterfall.step2.groups, true, false);
       } else {
-        collectGroups(result.globalComboGroups, bucket);
+        indexGroups(result.globalComboGroups, false, false);
       }
     }
     Object.values(result.perServiceViews).forEach((v) => {
       if (!v.isOverride) return;
       if (v.waterfall) {
-        collectGroups(
-          v.waterfall.step1.groups.filter((g) => g.verdict !== 'pending'),
-          bucket
-        );
-        collectGroups(v.waterfall.step2.groups, bucket);
+        indexGroups(v.waterfall.step1.groups, true, true);
+        indexGroups(v.waterfall.step2.groups, true, false);
       } else {
-        collectGroups(v.comboGroups, bucket);
+        indexGroups(v.comboGroups, false, false);
       }
     });
 
-    const toSortedList = (cat: IssueCategory) => {
-      const m = bucket.get(cat);
-      if (!m) return [];
-      return [...m.entries()]
-        .map(([label, count]) => ({ label, count }))
-        .sort((a, b) => b.count - a.count);
+    const bucket = new Map<IssueCategory, Map<string, ComboChipEntry>>();
+    const addEntry = (
+      cat: IssueCategory,
+      label: string,
+      source: ComboChipEntry['source'] = 'rule'
+    ) => {
+      if (!bucket.has(cat)) bucket.set(cat, new Map());
+      const m = bucket.get(cat)!;
+      const key = `${source}::${label}`;
+      const prev = m.get(key);
+      if (prev) prev.count += 1;
+      else m.set(key, { label, count: 1, source });
     };
-
-    const criteriaLabels = [...new Set(result.serviceDiagnoses.map((d) => d.criteriaLabel))];
 
     let deferredCount = 0;
     let wontDoCount = 0;
     let closedEmptyResCount = 0;
+    let step4ManualCount = 0;
+    let step2IndividualCount = 0;
+    let step2DirectCount = 0;
+    let autoCount = 0;
+
     for (const it of result.issues) {
       const combined = `${it.status} ${it.resolution} ${it.labels}`.toLowerCase();
-      if (combined.includes('deferred') || combined.includes('추후수정') || combined.includes('추후 수정')) {
+      if (
+        combined.includes('deferred') ||
+        combined.includes('추후수정') ||
+        combined.includes('추후 수정')
+      ) {
         deferredCount++;
       }
       if (
@@ -459,10 +484,60 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
       if (it.reviewReason?.includes('해결책 값이 비어 있어')) {
         closedEmptyResCount++;
       }
+
+      if (it.isOverridden) {
+        step4ManualCount++;
+        addEntry(it.category, '4단계 수동 변경', 'step4');
+        continue;
+      }
+
+      const grp = uidToGroup.get(it.uid);
+      const trace = it.decisionTrace || '';
+      const isStep2Indiv = Boolean(
+        grp?.isIndividuallyOverridden || /^(1단계|2단계)?\s*개별지정/.test(trace)
+      );
+      if (isStep2Indiv) {
+        step2IndividualCount++;
+      } else if (/^(1단계|2단계)?\s*직접지정/.test(trace)) {
+        step2DirectCount++;
+      } else {
+        autoCount++;
+      }
+
+      const chipLabel =
+        grp?.label ||
+        `${it.status || '(상태 빈값)'} + ${it.resolution || '(해결책 빈값)'}`;
+      addEntry(it.category, chipLabel, isStep2Indiv ? 'step2_indiv' : 'rule');
     }
+
+    const toSortedList = (cat: IssueCategory): ComboChipEntry[] => {
+      const m = bucket.get(cat);
+      if (!m) return [];
+      return [...m.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'ko'));
+    };
+
+    const criteriaLabels = [...new Set(result.serviceDiagnoses.map((d) => d.criteriaLabel))];
+    const overrideServicesCount = result.serviceDiagnoses.filter((d) => d.isUsingOverride).length;
+    const usesWaterfall = Boolean(
+      result.globalWaterfall ||
+        Object.values(result.perServiceViews).some((v) => v.isOverride && Boolean(v.waterfall))
+    );
+    const usesDefaultStatusRes =
+      !usesWaterfall &&
+      result.globalActiveFields.length === 2 &&
+      result.globalActiveFields.includes('role:status') &&
+      result.globalActiveFields.includes('role:resolution') &&
+      overrideServicesCount === 0;
 
     return {
       criteriaLabels,
+      overrideServicesCount,
+      usesWaterfall,
+      usesDefaultStatusRes,
+      step4ManualCount,
+      step2IndividualCount,
+      step2DirectCount,
+      autoCount,
       validCombos: toSortedList('valid'),
       duplicateCombos: toSortedList('duplicate'),
       notBugCombos: toSortedList('not_bug'),
@@ -1631,7 +1706,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
               {(
                 [
                   { id: 'overview', label: '추이 · 카드' },
-                  { id: 'breakdown', label: '담당자 · 우선순위' },
+                  { id: 'breakdown', label: '보고자 · 우선순위' },
                   { id: 'rounds', label: '차수 집계표' },
                   { id: 'monthly', label: '월별 비교' },
                 ] as Array<{ id: SummaryView; label: string }>
@@ -1762,7 +1837,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                   <div className="h-64 w-full mt-auto">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
-                        data={[...result.serviceMetrics].sort((a, b) => b.total - a.total)}
+                        data={[...result.serviceMetrics].sort(
+                          (a, b) => b.total - a.total || KO_COLLATOR.compare(a.service, b.service)
+                        )}
                         layout="vertical"
                         margin={{ top: 2, right: 38, left: 0, bottom: 2 }}
                         onClick={(state) => {
@@ -2865,7 +2942,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 <input
                   value={listQuery}
                   onChange={(e) => setListQuery(e.target.value)}
-                  placeholder="Key, 제목, 담당자, 보고자, 우선순위 검색"
+                  placeholder="Key, 제목, 보고자, 우선순위 검색"
                   className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
                 />
               </div>
@@ -3030,7 +3107,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       </button>
                     </th>
                     <th className="px-3 py-2 text-left font-semibold">제목</th>
-                    <th className="px-3 py-2 text-left font-semibold">담당 · 우선순위</th>
+                    <th className="px-3 py-2 text-left font-semibold">보고자 · 우선순위</th>
                     <th className="px-3 py-2 text-left font-semibold">상태 / 해결책</th>
                     <th className="px-4 py-2 text-left">
                       <button type="button" onClick={() => toggleSort('category')} className="inline-flex items-center gap-1 font-semibold">
@@ -3075,7 +3152,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                             )}
                           </td>
                           <td className="px-3 py-2 text-slate-600 dark:text-slate-300">
-                            <span>{it.assignee || '—'}</span>
+                            <span>{getReporterValue(it) || '—'}</span>
                             {it.priority && (
                               <>
                                 <span className="mx-1 text-slate-300 dark:text-slate-600">·</span>
@@ -3337,7 +3414,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 { key: 'includeServices', label: '서비스별 종합 비교', hint: '가로 누적 막대 및 집계표' },
                 { key: 'includeRounds', label: 'QA 차수 추이 · 카드', hint: '차수별 차트 및 서비스 카드' },
                 { key: 'includeHeatmap', label: '서비스 × 월별 비교표', hint: '교차 히트맵 표' },
-                { key: 'includeBreakdown', label: '세부 집계', hint: htmlOptions.includeAssignee ? '담당자·우선순위·유형별' : '우선순위·유형·구성 요소별' },
+                { key: 'includeBreakdown', label: '세부 집계', hint: htmlOptions.includeAssignee ? '보고자·우선순위·유형별' : '우선순위·유형·구성 요소별' },
                 { key: 'includeRoundTable', label: 'QA 차수별 집계표', hint: '서비스/월별 그룹 집계표' },
                 { key: 'includeIssueList', label: '상세 이슈 목록', hint: '끄면 목록·키·제목 데이터 제거' },
               ];
@@ -3355,7 +3432,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        해제한 항목은 화면뿐 아니라 HTML 내부 데이터(키·제목·링크·담당자·근거)에서도 제외됩니다. 상단 &lsquo;HTML 저장&rsquo; 버튼에도 동일하게 적용됩니다.
+                        해제한 항목은 화면뿐 아니라 HTML 내부 데이터(키·제목·링크·보고자·근거)에서도 제외됩니다. 상단 &lsquo;HTML 저장&rsquo; 버튼에도 동일하게 적용됩니다.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -3515,9 +3592,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                           className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-blue-600"
                         />
                         <span className="leading-tight">
-                          <span className="font-medium">담당자 · 보고자 정보</span>
+                          <span className="font-medium">보고자 정보</span>
                           <span className="block text-[10.5px] text-slate-400 dark:text-slate-500">
-                            끄면 이름과 담당자/보고자 탭 제거
+                            끄면 보고자 이름과 보고자 탭 제거
                           </span>
                         </span>
                       </label>
@@ -3921,6 +3998,26 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     진성률(확정 건 기준) <strong className="font-mono text-slate-800 dark:text-slate-200">{result.totals.decidedValidRate}%</strong> = 진성 ÷ (진성+가성)
                   </span>
                 </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-200/60 dark:border-slate-700/60 pt-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">판정 출처:</span>
+                  {criteriaGuide.autoCount > 0 && (
+                    <span>자동 제안 <strong className="font-mono text-slate-700 dark:text-slate-200">{criteriaGuide.autoCount}건</strong></span>
+                  )}
+                  {criteriaGuide.step2DirectCount > 0 && (
+                    <span>조합 직접 지정 <strong className="font-mono text-blue-700 dark:text-blue-300">{criteriaGuide.step2DirectCount}건</strong></span>
+                  )}
+                  {criteriaGuide.step2IndividualCount > 0 && (
+                    <span>2단계 개별지정 <strong className="font-mono text-indigo-600 dark:text-indigo-300">{criteriaGuide.step2IndividualCount}건</strong></span>
+                  )}
+                  {criteriaGuide.step4ManualCount > 0 && (
+                    <span>4단계 수동 변경 <strong className="font-mono text-amber-700 dark:text-amber-300">{criteriaGuide.step4ManualCount}건</strong></span>
+                  )}
+                  {criteriaGuide.overrideServicesCount > 0 && (
+                    <span className="text-slate-500 dark:text-slate-400">
+                      (별도 기준 서비스 {criteriaGuide.overrideServicesCount}개 포함)
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* 1. Valid */}
@@ -3938,15 +4035,22 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 </div>
                 <div className="px-4 py-3 space-y-2.5">
                   <p className="text-slate-600 dark:text-slate-400">
-                    종료 상태에서 수정 완료로 확인된 건과 <strong className="text-slate-800 dark:text-slate-200">Deferred(추후 수정)</strong> 건입니다.
-                    상태 단독 선택만으로는 진성으로 자동 확정하지 않습니다.
+                    {criteriaGuide.usesDefaultStatusRes
+                      ? '자동 기준에서는 종료 상태에서 수정 완료로 확인된 건과 Deferred(추후 수정) 건을 진성으로 제안하며, 상태 단독 선택만으로는 진성으로 자동 확정하지 않습니다.'
+                      : '선택하신 기준 열 조합·2단계 거르기 순서에서 진성으로 지정된 항목과 2단계 개별지정·4단계 수동 변경 건이 모두 합산됩니다.'}
                   </p>
                   {criteriaGuide.validCombos.length > 0 ? (
                     <div className="flex flex-wrap gap-1.5">
                       {criteriaGuide.validCombos.map((c) => (
                         <span
-                          key={c.label}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
+                          key={`${c.source}-${c.label}`}
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+                            c.source === 'step4'
+                              ? 'border-amber-300/80 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/25 text-amber-800 dark:text-amber-200'
+                              : c.source === 'step2_indiv'
+                                ? 'border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/60 dark:bg-indigo-950/25 text-indigo-800 dark:text-indigo-200'
+                                : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 text-slate-700 dark:text-slate-200'
+                          }`}
                         >
                           <span className="font-mono">{c.label}</span>
                           <span className="font-mono font-semibold tabular-nums text-[#246956] dark:text-[#7ac0a9]">
@@ -3976,8 +4080,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 </div>
                 <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   <div className="px-4 py-2.5 text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50/40 dark:bg-slate-800/20">
-                    <strong className="text-slate-700 dark:text-slate-300">중복 → 이슈아님 → 재현불가</strong> 순서로 판정합니다.
-                    미종료 상태에 가성 값이 있으면 가성으로 확정하지 않고 <strong className="text-[#8c4f27] dark:text-[#d69f78]">확인 필요</strong>로 분리합니다.
+                    {criteriaGuide.usesWaterfall
+                      ? '2단계 거르기 설정에 따라 1단계·2단계 규칙 및 개별지정·수동 변경 결과로 확정된 가성 건입니다.'
+                      : '자동 제안 시 중복 → 이슈아님 → 재현불가 순서로 판정하며(미종료+가성 값은 확인 필요로 분리), 직접 지정·개별지정·수동 변경 값이 우선 적용됩니다.'}
                   </div>
 
                   {[
@@ -4019,8 +4124,14 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                         {row.combos.length > 0 ? (
                           row.combos.map((c) => (
                             <span
-                              key={c.label}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
+                              key={`${c.source}-${c.label}`}
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+                                c.source === 'step4'
+                                  ? 'border-amber-300/80 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/25 text-amber-800 dark:text-amber-200'
+                                  : c.source === 'step2_indiv'
+                                    ? 'border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/60 dark:bg-indigo-950/25 text-indigo-800 dark:text-indigo-200'
+                                    : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 text-slate-700 dark:text-slate-200'
+                              }`}
                             >
                               <span className="font-mono">{c.label}</span>
                               <span className={`font-mono font-semibold tabular-nums ${row.textCls}`}>
@@ -4054,7 +4165,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                       <div className="flex flex-wrap gap-1.5">
                         {criteriaGuide.reviewCombos.map((c) => (
                           <span
-                            key={c.label}
+                            key={`${c.source}-${c.label}`}
                             className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-slate-200"
                           >
                             <span className="font-mono">{c.label}</span>
@@ -4079,13 +4190,15 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                   </div>
                   <div className="px-3.5 py-3 space-y-2">
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      미종료 상태이면서 해결책이 비어 있거나 <span className="font-mono">Unresolved</span>로 간주되는 진행 중 건입니다.
+                      {criteriaGuide.usesDefaultStatusRes
+                        ? '미종료 상태이면서 해결책이 비어 있거나 Unresolved로 간주되는 진행 중 건입니다.'
+                        : '선택하신 기준에서 오픈이슈(미해결)로 판정되었거나 2단계 거르기 후에도 남는 진행 중 건입니다.'}
                     </p>
                     {criteriaGuide.pendingCombos.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5">
                         {criteriaGuide.pendingCombos.map((c) => (
                           <span
-                            key={c.label}
+                            key={`${c.source}-${c.label}`}
                             className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 px-1.5 py-0.5 text-[11px] text-slate-700 dark:text-slate-200"
                           >
                             <span className="font-mono">{c.label}</span>
@@ -4163,7 +4276,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 </summary>
                 <dl className="divide-y divide-slate-200/70 dark:divide-slate-800 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 text-[11px]">
                   {[
-                    { k: '판정 우선순위', v: '직접 지정(2단계 조합·개별 수정) → 자동 제안 (미인식 값 점검 → 가성 → 추후수정 → 상태/해결책 불일치 → 보류 → 진성/오픈)' },
+                    { k: '판정 우선순위', v: '4단계 수동 변경(결과 보기 이슈 목록) → 2단계 개별지정(조합 펼접 하위 조정) → 2단계 조합·단계별 직접 지정(서비스별 별도 기준 > 전체 공통 기준) → 자동 제안(미인식 값 점검 → 가성 → 추후수정 → 상태/해결책 불일치 → 보류 → 진성/오픈)' },
                     { k: '종료 상태', v: 'Closed, Done, Resolved, Verified, Completed, 종료, 종료됨, 완료, 해결됨, 배포완료, 검증완료 (미완료·미해결·not done·undone·incomplete·not resolved 제외)' },
                     { k: '수정 완료', v: 'Fixed, Done, Resolved, Completed, Deferred, 추후수정, 수정완료, 조치완료, 해결됨, 배포완료, 반영완료, 패치완료, 결함수정, 수정 (미수정·수정안함·수정불가·수정중·미완료·미해결·not fixed·unfixed·unresolved 제외)' },
                     { k: '중복', v: 'Duplicate, dup, 중복, 중복등록, 기등록, 동일이슈 (중복아님·비중복·not duplicate·non-duplicate 제외)' },

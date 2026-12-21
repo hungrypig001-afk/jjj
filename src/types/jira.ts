@@ -29,6 +29,7 @@ export type ColumnRole =
   | 'labels'
   | 'priority'
   | 'component'
+  | 'reporter'
   | 'assignee'
   | 'linkedIssues';
 
@@ -98,6 +99,26 @@ export interface CriteriaState {
   overrides: Record<string, ServiceCriteria>;
   /** Whether the user has explicitly picked/confirmed representative columns */
   representativeConfigured: boolean;
+  /** Step 2 per-issue exceptions keyed by AnalyzedIssue.uid */
+  issueOverrides?: Record<string, IssueCategory>;
+}
+
+export interface ComboGroupIssueItem {
+  uid: string;
+  key: string;
+  service: string;
+  summary: string;
+  status: string;
+  resolution: string;
+  reporter: string;
+  assignee: string;
+  /** Group/auto verdict before Step 2 individual issueOverrides */
+  groupVerdict: IssueCategory;
+  /** Effective Step 2 verdict (individual override if present, else groupVerdict) */
+  verdict: IssueCategory;
+  isIndividuallyOverridden: boolean;
+  needsReviewFlag: boolean;
+  reviewReason?: string;
 }
 
 export interface ComboGroup {
@@ -113,6 +134,10 @@ export interface ComboGroup {
   servicesBreakdown: Array<{ service: string; count: number }>;
   sampleKeys: string[];
   warningKeys?: string[];
+  issues: ComboGroupIssueItem[];
+  individualOverrideCount: number;
+  reviewCount: number;
+  verdictCounts: Partial<Record<IssueCategory, number>>;
 }
 
 export interface WaterfallStepSummary {
@@ -149,6 +174,7 @@ export interface AnalyzedIssue {
   labels: string;
   priority: string;
   component: string;
+  reporter: string;
   assignee: string;
   linkedIssues: string;
   createdRaw: string;
@@ -167,6 +193,7 @@ export interface AnalyzedIssue {
   reviewReason?: string;
   category: IssueCategory;
   autoCategory: IssueCategory;
+  groupCategory?: IssueCategory;
   isOverridden: boolean;
   overrideCategory?: IssueCategory;
   possibleDuplicateOf?: string[];
@@ -457,7 +484,8 @@ export const ROLE_META: Array<{
   { role: 'labels', label: '레이블 (Labels)', koHint: '레이블 · 라벨', enHint: 'Labels' },
   { role: 'priority', label: '우선순위 (Priority)', koHint: '우선순위', enHint: 'Priority' },
   { role: 'component', label: '구성 요소 (Components)', koHint: '구성 요소 · 구성요소 · 컴포넌트', enHint: 'Components · Component' },
-  { role: 'assignee', label: '담당자 (Assignee)', koHint: '담당자', enHint: 'Assignee' },
+  { role: 'reporter', label: '보고자 (Reporter)', koHint: '보고자 · 리포터 · 등록자 · 작성자', enHint: 'Reporter' },
+  { role: 'assignee', label: '담당자 · 개발자 (Assignee)', koHint: '담당자 · 개발자 · 처리자 · 어싸이니', enHint: 'Assignee' },
   { role: 'linkedIssues', label: '연결된 이슈 (Linked Issues)', koHint: '연결된 이슈 · 이슈 링크', enHint: 'Linked Issues' },
 ];
 

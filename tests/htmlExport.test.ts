@@ -77,6 +77,7 @@ function makeSampleResult() {
       resolution: 4,
       priority: 5,
       assignee: 6,
+      reporter: 7,
       issueType: 8,
       component: 9,
       labels: 10,
@@ -159,10 +160,13 @@ describe('HTML Export Options', () => {
     expect(data.meta.issueBaseUrl).toBeUndefined();
     expect(data.issues[0].key).toBeUndefined();
     expect(data.issues[0].sum).toBeUndefined();
-    expect(data.issues[0].asg).toBe('김철수담당');
+    expect(data.issues[0].rep).toBe('이영희보고');
+    expect(data.issues[0].asg).toBeUndefined();
+    expect(html).toContain('보고자 · 우선순위');
+    expect(html).not.toContain('담당자 · 우선순위');
   });
 
-  test('full preset includes all 7 sections, links, traces, status, assignee, and valid JS', () => {
+  test('full preset includes all 7 sections, links, traces, status, reporter, and valid JS', () => {
     const { html } = buildStandaloneHTMLReport(
       result,
       '2026-03',
@@ -191,7 +195,7 @@ describe('HTML Export Options', () => {
     expect(data.issues[0].key).toBe('PAY-901');
     expect(data.issues[0].sum).toBe('결제 버튼 응답 없음 시크릿제목');
     expect(data.issues[0].st).toBe('Done');
-    expect(data.issues[0].asg).toBe('김철수담당');
+    expect(data.issues[0].rep).toBe('이영희보고');
     expect(typeof data.issues[0].trace).toBe('string');
   });
 
@@ -250,7 +254,7 @@ describe('HTML Export Options', () => {
     }
   });
 
-  test('includeAssignee: false removes assignee/reporter names and updates breakdown heading', () => {
+  test('includeAssignee: false removes reporter names and updates breakdown heading', () => {
     const { html } = buildStandaloneHTMLReport(result, '2026-03', '2026-03', 'light', undefined, {
       includeAssignee: false,
     });
@@ -258,6 +262,7 @@ describe('HTML Export Options', () => {
     expect(html).not.toContain('김철수담당');
     expect(html).not.toContain('박민수담당');
     expect(html).not.toContain('이영희보고');
+    expect(html).not.toContain('최지우보고');
     expect(html).toContain('우선순위 · 유형 세부 집계');
 
     const data = extractDataJson(html);

@@ -18,7 +18,7 @@ import { autoDetectHeaderRow, autoMapColumns, detectDelimiter, parseDelimited } 
  * - Cross-month QA rounds preserved across PAY, AUTH, SRCH, APP, ORD, and ADM.
  */
 const SAMPLE_HEADER =
-  'Issue key\tCreated\tUpdated\tResolved\tIssue Type\tStatus\tResolution\tPriority\tLabels\tLabels\tLabels\tComponents\tComponents\tSprint\tSprint\tAssignee\tSummary';
+  'Issue key\tCreated\tUpdated\tResolved\tIssue Type\tStatus\tResolution\tPriority\tLabels\tLabels\tLabels\tComponents\tComponents\tSprint\tSprint\tReporter\tSummary';
 
 const SAMPLE_PART1_TSV = `${SAMPLE_HEADER}
 PAY-101\t2026-01-05\t2026-01-06\t2026-01-06\tBug\tClosed\tFixed\tHigh\tlogin\tcrash\tios\tpay\t\tS1\tS2\t김민수\t간편결제 카드 등록 시 3DS 인증 실패
@@ -243,7 +243,7 @@ interface ServiceExtraSpec {
   prefix: string;
   startNum: number;
   component: string;
-  assignees: string[];
+  reporters: string[];
   extraCount: number;
   windows: Array<{ sprint: string; created: string; resolved: string }>;
   summaries: string[];
@@ -254,7 +254,7 @@ const SAMPLE_SERVICE_SPECS_PART1: ServiceExtraSpec[] = [
     prefix: 'PAY',
     startNum: 1001,
     component: 'pay',
-    assignees: ['김민수', '이서연', '박지훈', '최유진', '정우성'],
+    reporters: ['김민수', '이서연', '박지훈', '최유진', '정우성'],
     extraCount: 130,
     windows: [
       { sprint: 'S1', created: '2026-01-06', resolved: '2026-01-07' },
@@ -287,7 +287,7 @@ const SAMPLE_SERVICE_SPECS_PART1: ServiceExtraSpec[] = [
     prefix: 'AUTH',
     startNum: 1001,
     component: 'auth',
-    assignees: ['한지민', '강동원', '윤아영'],
+    reporters: ['한지민', '강동원', '윤아영'],
     extraCount: 265,
     windows: [
       { sprint: 'S1', created: '2026-01-07', resolved: '2026-01-08' },
@@ -315,7 +315,7 @@ const SAMPLE_SERVICE_SPECS_PART1: ServiceExtraSpec[] = [
     prefix: 'SRCH',
     startNum: 1001,
     component: 'search',
-    assignees: ['현빈', '서현진'],
+    reporters: ['현빈', '서현진'],
     extraCount: 240,
     windows: [
       { sprint: 'S1', created: '2026-01-15', resolved: '2026-01-16' },
@@ -344,7 +344,7 @@ const SAMPLE_SERVICE_SPECS_PART2: ServiceExtraSpec[] = [
     prefix: 'APP',
     startNum: 1001,
     component: 'app',
-    assignees: ['송중기', '김태리'],
+    reporters: ['송중기', '김태리'],
     extraCount: 252,
     windows: [
       { sprint: 'S1', created: '2026-01-12', resolved: '2026-01-13' },
@@ -371,7 +371,7 @@ const SAMPLE_SERVICE_SPECS_PART2: ServiceExtraSpec[] = [
     prefix: 'ORD',
     startNum: 1001,
     component: 'order',
-    assignees: ['류준열', '전여빈'],
+    reporters: ['류준열', '전여빈'],
     extraCount: 245,
     windows: [
       { sprint: 'S1', created: '2026-01-16', resolved: '2026-01-19' },
@@ -397,7 +397,7 @@ const SAMPLE_SERVICE_SPECS_PART2: ServiceExtraSpec[] = [
     prefix: 'ADM',
     startNum: 1001,
     component: 'admin',
-    assignees: ['문가영', '차은우'],
+    reporters: ['문가영', '차은우'],
     extraCount: 237,
     windows: [
       { sprint: 'S2', created: '2026-01-29', resolved: '2026-01-30' },
@@ -428,7 +428,7 @@ function buildSpecRows(spec: ServiceExtraSpec, keyOffset = 0): string[] {
   for (let i = 0; i < spec.extraCount; i++) {
     const key = `${spec.prefix}-${spec.startNum + keyOffset + i}`;
     const win = spec.windows[i % spec.windows.length];
-    const assignee = spec.assignees[i % spec.assignees.length];
+    const reporter = spec.reporters[i % spec.reporters.length];
     const mod = i % 25;
     const isPending = mod === 24;
     const isFalse = !isPending && (mod === 3 || mod === 8 || mod === 14 || mod === 19);
@@ -460,7 +460,7 @@ function buildSpecRows(spec: ServiceExtraSpec, keyOffset = 0): string[] {
         '',
         win.sprint,
         '',
-        assignee,
+        reporter,
         summary,
       ].join('\t')
     );
@@ -468,7 +468,7 @@ function buildSpecRows(spec: ServiceExtraSpec, keyOffset = 0): string[] {
   return rows;
 }
 
-function buildTopAssigneeRows(): string[] {
+function buildTopReporterRows(): string[] {
   const paySpec = SAMPLE_SERVICE_SPECS_PART1[0];
   const validCount = 163;
   const falseCount = 2;
@@ -515,7 +515,7 @@ function buildPart1ExtraRows(): string {
   for (const spec of SAMPLE_SERVICE_SPECS_PART1) {
     rows.push(...buildSpecRows(spec));
   }
-  rows.push(...buildTopAssigneeRows());
+  rows.push(...buildTopReporterRows());
   return rows.join('\n');
 }
 

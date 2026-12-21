@@ -4,6 +4,7 @@ import {
   CATEGORY_META,
   ColumnRole,
   ComboGroup,
+  ComboGroupIssueItem,
   CriteriaState,
   DataWarning,
   DateBasis,
@@ -52,6 +53,7 @@ export function createDefaultCriteriaState(): CriteriaState {
     global: createEmptyServiceCriteria([]),
     overrides: {},
     representativeConfigured: false,
+    issueOverrides: {},
   };
 }
 
@@ -86,6 +88,8 @@ export function getIssueFieldValue(issue: AnalyzedIssue, field: string): string 
         return issue.priority;
       case 'component':
         return issue.component;
+      case 'reporter':
+        return issue.reporter;
       case 'assignee':
         return issue.assignee;
       case 'linkedIssues':
@@ -111,6 +115,17 @@ export function getIssueFieldValue(issue: AnalyzedIssue, field: string): string 
 export function buildComboSignature(values: string[]): string {
   return values.map((v) => normalizeText(v) || '__EMPTY__').join('||');
 }
+
+const REPORTER_RAW_ALIASES = new Set([
+  'reporter',
+  '보고자',
+  '리포터',
+  '등록자',
+  '제보자',
+  '작성자',
+  'creator',
+  '생성자',
+]);
 
 const DUP_TOKENS = ['duplicate', 'dup', '중복', '중복등록', '중복 등록', '기등록', '동일이슈'];
 const DUP_NEGATIONS = ['중복아님', '중복 아님', '비중복', 'not duplicate', 'non-duplicate'];
@@ -554,7 +569,8 @@ function buildComboGroupsForIssues(
   fields: string[],
   verdictMap: Record<string, IssueCategory>,
   totalDenominator: number,
-  stepKind?: 'false' | 'valid'
+  stepKind?: 'false' | 'valid',
+  step2IssueOverrides: Record<string, IssueCategory> = {}
 ): ComboGroup[] {
   if (fields.length === 0) return [];
   const fieldLabels = fields.map(getFieldLabel);
@@ -566,7 +582,6 @@ function buildComboGroupsForIssues(
       issues: AnalyzedIssue[];
       services: Map<string, number>;
       sampleKeys: string[];
-      warningKeys: string[];
     }
   >();
 
@@ -582,7 +597,6 @@ function buildComboGroupsForIssues(
         issues: [],
         services: new Map(),
         sampleKeys: [],
-        warningKeys: [],
       };
       map.set(sig, entry);
     }
@@ -600,15 +614,50 @@ function buildComboGroupsForIssues(
       let needsReview = false;
       let reviewReason: string | undefined;
 
+      const verdictCounts: Partial<Record<IssueCategory, number>> = {};
+      let individualOverrideCount = 0;
+
+      const groupItems: ComboGroupIssueItem[] = e.issues.map((it) => {
+        const rawGroupVerdict = it.groupCategory ?? it.autoCategory;
+        const groupVerdict: IssueCategory =
+          stepKind === undefined && explicit !== undefined ? explicit : rawGroupVerdict;
+        const ov = step2IssueOverrides[it.uid];
+        const isIndividuallyOverridden = ov !== undefined;
+        const effVerdict = isIndividuallyOverridden ? ov : groupVerdict;
+        if (isIndividuallyOverridden) individualOverrideCount++;
+        verdictCounts[effVerdict] = (verdictCounts[effVerdict] || 0) + 1;
+        return {
+          uid: it.uid,
+          key: it.key,
+          service: it.service,
+          summary: it.summary,
+          status: it.status,
+          resolution: it.resolution,
+          reporter: it.reporter,
+          assignee: it.assignee,
+          groupVerdict,
+          verdict: effVerdict,
+          isIndividuallyOverridden,
+          needsReviewFlag: effVerdict === 'review',
+          reviewReason: effVerdict === 'review' ? it.reviewReason : undefined,
+        };
+      });
+
+      const reviewCount = verdictCounts.review ?? 0;
+
       if (explicit !== undefined) {
         verdict = explicit;
-        needsReview = explicit === 'review';
+        needsReview = stepKind === 'false' ? explicit === 'review' : reviewCount > 0;
       } else {
         const tally = new Map<IssueCategory, number>();
         for (const it of e.issues) {
-          const cat = stepKind === 'false'
-            ? (it.category === 'duplicate' || it.category === 'not_bug' || it.category === 'unreproducible' ? it.category : 'pending')
-            : it.category;
+          const baseCat = it.groupCategory ?? it.autoCategory;
+          const cat =
+            stepKind === 'false'
+              ? baseCat === 'duplicate' || baseCat === 'not_bug' || baseCat === 'unreproducible'
+                ? baseCat
+                : 'pending'
+              : baseCat;
           tally.set(cat, (tally.get(cat) || 0) + 1);
         }
 
@@ -626,15 +675,29 @@ function buildComboGroupsForIssues(
         } else if (tally.size === 1) {
           const onlyCat = [...tally.keys()][0];
           verdict = onlyCat;
-          needsReview = onlyCat === 'review';
+          needsReview = reviewCount > 0;
         } else {
-          verdict = 'review';
-          needsReview = true;
-          const parts = [...tally.entries()]
-            .sort((a, b) => b[1] - a[1])
-            .map(([c, n]) => `${CATEGORY_META[c]?.shortLabel || c} ${n}건`)
-            .join(', ');
-          reviewReason = `같은 값이어도 상태 등에 따라 판정이 갈립니다 (${parts})`;
+          if (reviewCount > 0) {
+            verdict = 'review';
+            needsReview = true;
+            const parts = [...tally.entries()]
+              .sort((a, b) => b[1] - a[1])
+              .map(([c, n]) => `${CATEGORY_META[c]?.shortLabel || c} ${n}건`)
+              .join(', ');
+            reviewReason = `같은 값이어도 상태 등에 따라 판정이 갈립니다 (${parts})`;
+          } else {
+            // All mixed items resolved individually without remaining 'review'
+            let maxCat: IssueCategory = 'valid';
+            let maxN = -1;
+            for (const [c, n] of Object.entries(verdictCounts) as Array<[IssueCategory, number]>) {
+              if (n > maxN) {
+                maxN = n;
+                maxCat = c;
+              }
+            }
+            verdict = maxCat;
+            needsReview = false;
+          }
         }
       }
 
@@ -652,7 +715,11 @@ function buildComboGroupsForIssues(
           .map(([service, count]) => ({ service, count }))
           .sort((a, b) => b.count - a.count),
         sampleKeys: e.sampleKeys,
-        warningKeys: e.issues.filter(it => it.needsReviewFlag).map(it => it.key),
+        warningKeys: groupItems.filter((item) => item.needsReviewFlag).map((item) => item.key),
+        issues: groupItems,
+        individualOverrideCount,
+        reviewCount,
+        verdictCounts,
       };
     })
     .sort((a, b) => b.count - a.count);
@@ -1052,6 +1119,14 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
         labels: pick(row, 'labels'),
         priority: pick(row, 'priority'),
         component: pick(row, 'component'),
+        reporter:
+          pick(row, 'reporter') ||
+          Object.entries(rawRow).find(
+            ([k, v]) =>
+              REPORTER_RAW_ALIASES.has(k.trim().toLowerCase().replace(/\s+/g, ' ')) &&
+              Boolean(v && v.trim())
+          )?.[1]?.trim() ||
+          '',
         assignee: pick(row, 'assignee'),
         linkedIssues: pick(row, 'linkedIssues'),
         createdRaw,
@@ -1214,6 +1289,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
   const services = [...servicePrefixMap.keys()].sort((a, b) => a.localeCompare(b, 'ko'));
 
   // 2. Classify every issue with its effective criteria (override > global)
+  const step2IssueOverrides = criteriaState.issueOverrides || {};
   for (const it of issues) {
     const svcOverride = criteriaState.overrides[it.service];
     const isOverride = Boolean(svcOverride);
@@ -1221,10 +1297,37 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
     it.criteriaLabel = formatCriteriaLabel(activeCriteria, isOverride);
 
     const res = classifyIssueWithCriteria(it, activeCriteria, availableFieldSet, isOverride);
-    it.autoCategory = res.category;
-    it.decisionTrace = res.trace;
-    it.needsReviewFlag = res.needsReview;
-    it.reviewReason = res.reviewReason;
+    it.groupCategory = res.category;
+
+    const step2Ov = step2IssueOverrides[it.uid];
+    if (step2Ov !== undefined) {
+      const traceBody = res.trace.includes('·')
+        ? res.trace.split('·').slice(1).join('·').trim()
+        : res.trace.replace(/^(1단계|2단계)\s*/, '');
+      let step2Trace = `개별지정 · ${traceBody || it.key}`;
+      if (activeCriteria.mode === 'waterfall') {
+        const isStep1False =
+          activeCriteria.waterfallOrder === 'false_first' &&
+          (step2Ov === 'duplicate' || step2Ov === 'not_bug' || step2Ov === 'unreproducible');
+        const isStep1Valid =
+          activeCriteria.waterfallOrder === 'valid_first' && step2Ov === 'valid';
+        const staysInStep1 =
+          activeCriteria.waterfallOrder === 'false_first' ? isStep1False : isStep1Valid;
+        step2Trace = `${staysInStep1 ? '1단계' : '2단계'} 개별지정 · ${traceBody || it.key}`;
+      }
+      it.autoCategory = step2Ov;
+      it.decisionTrace = step2Trace;
+      it.needsReviewFlag = step2Ov === 'review';
+      it.reviewReason =
+        step2Ov === 'review'
+          ? res.reviewReason || '개별 지정으로 확인 필요 상태입니다.'
+          : undefined;
+    } else {
+      it.autoCategory = res.category;
+      it.decisionTrace = res.trace;
+      it.needsReviewFlag = res.needsReview;
+      it.reviewReason = res.reviewReason;
+    }
 
     const manual = overrides[it.uid];
     if (manual) {
@@ -1237,7 +1340,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           ? res.reviewReason || '수동으로 확인 필요로 지정되었습니다.'
           : undefined;
     } else {
-      it.category = res.category;
+      it.category = it.autoCategory;
     }
   }
 
@@ -1367,6 +1470,7 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           opt.value === 'role:created' ||
           opt.value === 'role:updated' ||
           opt.value === 'role:resolved' ||
+          opt.value === 'role:reporter' ||
           opt.value === 'role:assignee'
         ) {
           continue;
@@ -1419,7 +1523,8 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           fFields,
           criteria.falseVerdicts,
           totalN,
-          'false'
+          'false',
+          step2IssueOverrides
         );
         const remaining = targetIssues.filter((it) => !it.decisionTrace.startsWith('1단계 '));
         const g2 = buildComboGroupsForIssues(
@@ -1427,7 +1532,8 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           vFields,
           criteria.validVerdicts,
           totalN,
-          'valid'
+          'valid',
+          step2IssueOverrides
         );
         const step1: WaterfallStepSummary = {
           step: 1,
@@ -1446,9 +1552,9 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           fieldLabels: vFields.map(getFieldLabel),
           inputCount: remaining.length,
           decidedCount: remaining.filter(
-            (it) => it.category === 'valid' || isFalseCat(it.category)
+            (it) => it.autoCategory === 'valid' || isFalseCat(it.autoCategory)
           ).length,
-          remainingCount: remaining.filter((it) => it.category === 'review' || it.category === 'pending').length,
+          remainingCount: remaining.filter((it) => it.autoCategory === 'review' || it.autoCategory === 'pending').length,
           groups: g2,
         };
         return {
@@ -1463,7 +1569,8 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           vFields,
           criteria.validVerdicts,
           totalN,
-          'valid'
+          'valid',
+          step2IssueOverrides
         );
         const remaining = targetIssues.filter((it) => !it.decisionTrace.startsWith('1단계 '));
         const g2 = buildComboGroupsForIssues(
@@ -1471,7 +1578,8 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           fFields,
           criteria.falseVerdicts,
           totalN,
-          'false'
+          'false',
+          step2IssueOverrides
         );
         const step1: WaterfallStepSummary = {
           step: 1,
@@ -1489,8 +1597,10 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
           fields: fFields,
           fieldLabels: fFields.map(getFieldLabel),
           inputCount: remaining.length,
-          decidedCount: remaining.filter((it) => isFalseCat(it.category)).length,
-          remainingCount: remaining.filter((it) => it.category === 'review' || it.category === 'pending').length,
+          decidedCount: remaining.filter(
+            (it) => it.autoCategory === 'valid' || isFalseCat(it.autoCategory)
+          ).length,
+          remainingCount: remaining.filter((it) => it.autoCategory === 'review' || it.autoCategory === 'pending').length,
           groups: g2,
         };
         return {
@@ -1507,7 +1617,9 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
       targetIssues,
       cFields,
       criteria.comboVerdicts,
-      targetIssues.length
+      targetIssues.length,
+      undefined,
+      step2IssueOverrides
     );
     return {
       comboGroups,
@@ -1751,3 +1863,54 @@ export function runAnalysis(opts: RunAnalysisOptions): AnalysisResult {
     possibleDupGroups,
   };
 }
+
+export function pruneStaleStep4Overrides(
+  params: Omit<RunAnalysisOptions, 'criteriaState' | 'overrides'>,
+  prevCriteriaState: CriteriaState,
+  nextCriteriaState: CriteriaState,
+  overrides: Record<string, IssueCategory>
+): Record<string, IssueCategory> {
+  const overrideUids = Object.keys(overrides);
+  if (overrideUids.length === 0) return overrides;
+
+  const prevIssueOv = prevCriteriaState.issueOverrides || {};
+  const nextIssueOv = nextCriteriaState.issueOverrides || {};
+
+  const prevBase = runAnalysis({
+    ...params,
+    criteriaState: prevCriteriaState,
+    overrides: {},
+  });
+  const nextBase = runAnalysis({
+    ...params,
+    criteriaState: nextCriteriaState,
+    overrides: {},
+  });
+
+  const prevByUid = new Map(prevBase.issues.map((it) => [it.uid, it]));
+  const nextByUid = new Map(nextBase.issues.map((it) => [it.uid, it]));
+
+  let changed = false;
+  const result: Record<string, IssueCategory> = { ...overrides };
+  for (const uid of overrideUids) {
+    if (prevIssueOv[uid] !== nextIssueOv[uid]) {
+      delete result[uid];
+      changed = true;
+      continue;
+    }
+    const prevIt = prevByUid.get(uid);
+    const nextIt = nextByUid.get(uid);
+    if (
+      prevIt &&
+      nextIt &&
+      (prevIt.category !== nextIt.category ||
+        prevIt.decisionTrace !== nextIt.decisionTrace ||
+        prevIt.criteriaLabel !== nextIt.criteriaLabel)
+    ) {
+      delete result[uid];
+      changed = true;
+    }
+  }
+  return changed ? result : overrides;
+}
+

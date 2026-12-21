@@ -4,12 +4,18 @@ import {
   ArrowDown,
   ArrowRight,
   Check,
+  ChevronDown,
+  ChevronRight,
+  CornerDownRight,
   RotateCcw,
+  Search,
   X,
 } from 'lucide-react';
 import {
   AnalysisResult,
+  CATEGORY_META,
   ComboGroup,
+  ComboGroupIssueItem,
   CriteriaState,
   getIssueKeyUrl,
   IssueCategory,
@@ -116,7 +122,9 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
     }
     return '__global__';
   });
-  const [expandedKeysMap, setExpandedKeysMap] = useState<Record<string, boolean>>({});
+  const [expandedGroupRows, setExpandedGroupRows] = useState<Record<string, boolean>>({});
+  const [groupSearchQuery, setGroupSearchQuery] = useState<Record<string, string>>({});
+  const [groupPageMap, setGroupPageMap] = useState<Record<string, number>>({});
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
   const initialTabRef = useRef(activeTab);
@@ -243,35 +251,180 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
     });
   };
 
+  const issueOverridesMap = criteriaState.issueOverrides || {};
+
+  const scopedIssueUids = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of result.issues) {
+      if (isGlobal) {
+        if (!criteriaState.overrides[it.service]) {
+          set.add(it.uid);
+        }
+      } else if (it.service === currentService) {
+        set.add(it.uid);
+      }
+    }
+    return set;
+  }, [result.issues, isGlobal, currentService, criteriaState.overrides]);
+
+  const scopedIssueOverrideCount = useMemo(() => {
+    let count = 0;
+    for (const uid of Object.keys(issueOverridesMap)) {
+      if (scopedIssueUids.has(uid)) count++;
+    }
+    return count;
+  }, [issueOverridesMap, scopedIssueUids]);
+
   const setGroupVerdict = (
     target: 'comboVerdicts' | 'falseVerdicts' | 'validVerdicts',
     sig: string,
-    verdict: IssueCategory
+    verdict: IssueCategory,
+    groupUids: string[]
   ) => {
-    updateCurrentCriteria((prev) => ({
-      ...prev,
-      [target]: {
-        ...prev[target],
-        [sig]: verdict,
-      },
-    }));
+    const nextIssueOverrides = { ...issueOverridesMap };
+    let overridesChanged = false;
+    for (const uid of groupUids) {
+      if (nextIssueOverrides[uid] !== undefined) {
+        delete nextIssueOverrides[uid];
+        overridesChanged = true;
+      }
+    }
+    if (isGlobal) {
+      onChangeCriteriaState({
+        ...criteriaState,
+        global: {
+          ...criteriaState.global,
+          [target]: {
+            ...criteriaState.global[target],
+            [sig]: verdict,
+          },
+        },
+        ...(overridesChanged ? { issueOverrides: nextIssueOverrides } : {}),
+        representativeConfigured: true,
+      });
+    } else if (currentService) {
+      const prev = criteriaState.overrides[currentService] || { ...criteriaState.global };
+      onChangeCriteriaState({
+        ...criteriaState,
+        overrides: {
+          ...criteriaState.overrides,
+          [currentService]: {
+            ...prev,
+            [target]: {
+              ...prev[target],
+              [sig]: verdict,
+            },
+          },
+        },
+        ...(overridesChanged ? { issueOverrides: nextIssueOverrides } : {}),
+      });
+    }
+  };
+
+  const setIssueVerdict = (
+    item: ComboGroupIssueItem,
+    nextVerdict: IssueCategory,
+    waterfallPassThrough?: 'false' | 'valid'
+  ) => {
+    const isAlreadyActive =
+      nextVerdict === item.verdict ||
+      (waterfallPassThrough === 'false' &&
+        nextVerdict === 'pending' &&
+        item.verdict !== 'duplicate' &&
+        item.verdict !== 'not_bug' &&
+        item.verdict !== 'unreproducible') ||
+      (waterfallPassThrough === 'valid' &&
+        nextVerdict === 'pending' &&
+        item.verdict !== 'valid');
+    if (isAlreadyActive) return;
+
+    const nextIssueOverrides = { ...issueOverridesMap };
+    const matchesGroupPassThrough =
+      (waterfallPassThrough === 'false' &&
+        nextVerdict === 'pending' &&
+        item.groupVerdict !== 'duplicate' &&
+        item.groupVerdict !== 'not_bug' &&
+        item.groupVerdict !== 'unreproducible') ||
+      (waterfallPassThrough === 'valid' &&
+        nextVerdict === 'pending' &&
+        item.groupVerdict !== 'valid');
+
+    if (nextVerdict === item.groupVerdict || matchesGroupPassThrough) {
+      delete nextIssueOverrides[item.uid];
+    } else {
+      nextIssueOverrides[item.uid] = nextVerdict;
+    }
+
+    onChangeCriteriaState({
+      ...criteriaState,
+      issueOverrides: nextIssueOverrides,
+    });
+  };
+
+  const clearGroupIssueOverrides = (groupUids: string[]) => {
+    const nextIssueOverrides = { ...issueOverridesMap };
+    let changed = false;
+    for (const uid of groupUids) {
+      if (nextIssueOverrides[uid] !== undefined) {
+        delete nextIssueOverrides[uid];
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    onChangeCriteriaState({
+      ...criteriaState,
+      issueOverrides: nextIssueOverrides,
+    });
   };
 
   const manualVerdictCount =
-    isGlobal || isUsingOverride
+    (isGlobal || isUsingOverride
       ? Object.keys(activeCriteria.comboVerdicts).length +
         Object.keys(activeCriteria.falseVerdicts).length +
         Object.keys(activeCriteria.validVerdicts).length
-      : 0;
+      : 0) + scopedIssueOverrideCount;
   const hasManualVerdicts = manualVerdictCount > 0;
 
   const resetVerdicts = () => {
-    updateCurrentCriteria((prev) => ({
-      ...prev,
-      comboVerdicts: {},
-      falseVerdicts: {},
-      validVerdicts: {},
-    }));
+    const nextIssueOverrides = { ...issueOverridesMap };
+    for (const uid of Object.keys(nextIssueOverrides)) {
+      if (scopedIssueUids.has(uid)) {
+        delete nextIssueOverrides[uid];
+      }
+    }
+    if (isGlobal) {
+      onChangeCriteriaState({
+        ...criteriaState,
+        global: {
+          ...criteriaState.global,
+          comboVerdicts: {},
+          falseVerdicts: {},
+          validVerdicts: {},
+        },
+        issueOverrides: nextIssueOverrides,
+        representativeConfigured: true,
+      });
+    } else if (currentService && isUsingOverride) {
+      const prev = criteriaState.overrides[currentService];
+      onChangeCriteriaState({
+        ...criteriaState,
+        overrides: {
+          ...criteriaState.overrides,
+          [currentService]: {
+            ...prev,
+            comboVerdicts: {},
+            falseVerdicts: {},
+            validVerdicts: {},
+          },
+        },
+        issueOverrides: nextIssueOverrides,
+      });
+    } else {
+      onChangeCriteriaState({
+        ...criteriaState,
+        issueOverrides: nextIssueOverrides,
+      });
+    }
     setShowResetConfirm(false);
   };
 
@@ -344,6 +497,12 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
     );
   }
 
+  const SUBMENU_PAGE_SIZE = 50;
+
+  const toggleGroupRow = (rowKey: string) => {
+    setExpandedGroupRows((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
+  };
+
   const renderGroupTable = (
     groups: ComboGroup[],
     fieldLabels: string[],
@@ -366,11 +525,27 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
         </div>
       );
     }
+    const isOptActive = (optId: IssueCategory, targetVerdict: IssueCategory) =>
+      optId === targetVerdict ||
+      (waterfallPassThrough === 'false' &&
+        optId === 'pending' &&
+        targetVerdict !== 'duplicate' &&
+        targetVerdict !== 'not_bug' &&
+        targetVerdict !== 'unreproducible') ||
+      (waterfallPassThrough === 'valid' &&
+        optId === 'pending' &&
+        targetVerdict !== 'valid');
+
+    const totalColSpan = fieldLabels.length + 4;
+
     return (
       <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
         <table className="w-full text-xs whitespace-nowrap">
           <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
             <tr>
+              <th className="w-9 px-2.5 py-2.5 text-center font-semibold">
+                <span className="sr-only">개별 지라 펼치기</span>
+              </th>
               {fieldLabels.map((lbl) => (
                 <th key={lbl} className="px-4 py-2.5 text-left font-semibold">
                   {lbl}
@@ -378,129 +553,418 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
               ))}
               <th className="px-3 py-2.5 text-right font-semibold">건수</th>
               <th className="px-3 py-2.5 text-left font-semibold">관련 지라</th>
-              <th className="px-4 py-2.5 text-right font-semibold">분류 선택</th>
+              <th className="px-4 py-2.5 text-right font-semibold">분류 선택 (일괄)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-            {groups.map((g) => (
-              <tr
-                key={g.signature}
-                className={
-                  g.verdict === 'review'
-                    ? 'bg-orange-50/45 dark:bg-orange-950/15'
-                    : 'hover:bg-slate-50/60 dark:hover:bg-slate-800/30'
-                }
-              >
-                {g.displayValues.map((val, i) => (
-                  <td
-                    key={i}
-                    className={`px-4 py-3 font-medium ${
-                      val === '(빈값)' ? 'text-slate-400 italic' : 'text-slate-900 dark:text-slate-100'
-                    }`}
+            {groups.map((g) => {
+              const rowKey = `${verdictKey}::${g.signature}`;
+              const isExpanded = Boolean(expandedGroupRows[rowKey]);
+              const hasWarning = Boolean(g.needsReview && g.reviewReason);
+              const keysToShow = hasWarning
+                ? g.warningKeys && g.warningKeys.length > 0
+                  ? g.warningKeys
+                  : g.sampleKeys
+                : g.sampleKeys;
+              const previewKeys = keysToShow.slice(0, 5);
+              const morePreviewCount = Math.max(0, g.count - previewKeys.length);
+
+              const verdictEntries = (
+                Object.entries(g.verdictCounts || {}) as Array<[IssueCategory, number]>
+              )
+                .filter(([, n]) => n > 0)
+                .sort((a, b) => b[1] - a[1]);
+              const hasMixedVerdicts = verdictEntries.length > 1 || g.individualOverrideCount > 0;
+
+              const q = (groupSearchQuery[rowKey] || '').trim().toLowerCase();
+              const filteredIssues =
+                isExpanded && q
+                  ? g.issues.filter(
+                      (item) =>
+                        item.key.toLowerCase().includes(q) ||
+                        item.summary.toLowerCase().includes(q) ||
+                        item.status.toLowerCase().includes(q) ||
+                        item.resolution.toLowerCase().includes(q) ||
+                        item.reporter.toLowerCase().includes(q) ||
+                        item.service.toLowerCase().includes(q)
+                    )
+                  : g.issues;
+              const totalPages = Math.max(1, Math.ceil(filteredIssues.length / SUBMENU_PAGE_SIZE));
+              const currentPage = Math.min(groupPageMap[rowKey] || 1, totalPages);
+              const pagedIssues = isExpanded
+                ? filteredIssues.slice(
+                    (currentPage - 1) * SUBMENU_PAGE_SIZE,
+                    currentPage * SUBMENU_PAGE_SIZE
+                  )
+                : [];
+
+              return (
+                <React.Fragment key={g.signature}>
+                  <tr
+                    className={
+                      g.reviewCount > 0
+                        ? 'bg-orange-50/45 dark:bg-orange-950/15'
+                        : isExpanded
+                          ? 'bg-blue-50/35 dark:bg-blue-950/15'
+                          : 'hover:bg-slate-50/60 dark:hover:bg-slate-800/30'
+                    }
                   >
-                    {val}
-                  </td>
-                ))}
-                <td className="px-3 py-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
-                  {g.count}건 <span className="font-normal text-slate-400">{g.percent}%</span>
-                </td>
-                <td className="px-3 py-3 max-w-[320px] whitespace-normal">
-                  {(() => {
-                    const hasWarning = Boolean(g.needsReview && g.reviewReason);
-                    const keysToShow = hasWarning
-                      ? g.warningKeys && g.warningKeys.length > 0
-                        ? g.warningKeys
-                        : g.sampleKeys
-                      : g.sampleKeys;
-                    const rowKey = `${verdictKey}::${g.signature}`;
-                    const expanded = Boolean(expandedKeysMap[rowKey]);
-                    const visibleKeys = expanded ? keysToShow : keysToShow.slice(0, 6);
-                    const hiddenCount = keysToShow.length - visibleKeys.length;
-                    return (
-                      <>
-                        {hasWarning && (
-                          <div className="flex items-center gap-1 text-orange-700 dark:text-orange-300 font-medium truncate" title={g.reviewReason}>
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">{g.reviewReason}</span>
+                    <td className="px-2 py-2.5 text-center align-middle">
+                      <button
+                        type="button"
+                        onClick={() => toggleGroupRow(rowKey)}
+                        aria-expanded={isExpanded}
+                        aria-label={isExpanded ? '개별 지라 접기' : '개별 지라 펼치기'}
+                        title={
+                          isExpanded
+                            ? '개별 지라 목록 접기'
+                            : `이 조합의 개별 지라 ${g.count}건 펼쳐서 보기/조정`
+                        }
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors cursor-pointer ${
+                          isExpanded
+                            ? 'border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {isExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </td>
+                    {g.displayValues.map((val, i) => (
+                      <td
+                        key={i}
+                        className={`px-4 py-3 font-medium ${
+                          val === '(빈값)' ? 'text-slate-400 italic' : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {val}
+                      </td>
+                    ))}
+                    <td className="px-3 py-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
+                      {g.count}건 <span className="font-normal text-slate-400">{g.percent}%</span>
+                    </td>
+                    <td className="px-3 py-3 max-w-[340px] whitespace-normal">
+                      {hasWarning && (
+                        <div
+                          className="flex items-center gap-1 text-orange-700 dark:text-orange-300 font-medium truncate"
+                          title={g.reviewReason}
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{g.reviewReason}</span>
+                        </div>
+                      )}
+                      <div
+                        className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] ${
+                          hasWarning ? 'mt-0.5' : ''
+                        }`}
+                      >
+                        {previewKeys.map((k, idx) => (
+                          <React.Fragment key={k}>
+                            {idx > 0 && <span className="text-slate-400">,</span>}
+                            <a
+                              href={getIssueKeyUrl(k)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="text-blue-600 dark:text-blue-400 hover:underline"
+                            >
+                              {k}
+                            </a>
+                          </React.Fragment>
+                        ))}
+                        {morePreviewCount > 0 && (
+                          <span className="font-sans text-[10px] text-slate-400">
+                            외 {morePreviewCount}건
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-2 text-right">
+                      <div className="inline-flex flex-col items-end gap-1">
+                        <div className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
+                          {options.map((opt) => {
+                            const active =
+                              g.individualOverrideCount === 0 && isOptActive(opt.id, g.verdict);
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                title={opt.title}
+                                onClick={() =>
+                                  setGroupVerdict(
+                                    verdictKey,
+                                    g.signature,
+                                    opt.id,
+                                    g.issues.map((item) => item.uid)
+                                  )
+                                }
+                                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                  active
+                                    ? opt.activeClass
+                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                          <span
+                            className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            title={
+                              isExpanded
+                                ? '개별 지라 목록 접기'
+                                : `개별 지라 ${g.count}건을 펼쳐서 건별로 분류 조정`
+                            }
+                            onClick={() => toggleGroupRow(rowKey)}
+                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              g.individualOverrideCount > 0
+                                ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                                : isExpanded
+                                  ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-300 shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                            }`}
+                          >
+                            <span>
+                              {g.individualOverrideCount > 0
+                                ? `개별조정 (${g.individualOverrideCount})`
+                                : '개별조정'}
+                            </span>
+                            {isExpanded ? (
+                              <ChevronDown className="h-3 w-3 shrink-0" />
+                            ) : (
+                              <ChevronRight className="h-3 w-3 shrink-0" />
+                            )}
+                          </button>
+                        </div>
+                        {hasMixedVerdicts && (
+                          <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                            실제 반영:{' '}
+                            {verdictEntries
+                              .map(
+                                ([cat, cnt]) =>
+                                  `${CATEGORY_META[cat]?.shortLabel || cat} ${cnt}건`
+                              )
+                              .join(' · ')}
                           </div>
                         )}
-                        <div className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] ${hasWarning ? 'mt-0.5' : ''}`}>
-                          {visibleKeys.map((k, idx) => (
-                            <React.Fragment key={k}>
-                              {idx > 0 && <span className="text-slate-400">,</span>}
-                              <a
-                                href={getIssueKeyUrl(k)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="text-blue-600 dark:text-blue-400 hover:underline"
-                              >
-                                {k}
-                              </a>
-                            </React.Fragment>
-                          ))}
-                          {hiddenCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setExpandedKeysMap((prev) => ({ ...prev, [rowKey]: true }));
-                              }}
-                              className="ml-1 text-[10px] font-sans font-semibold text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline cursor-pointer"
-                            >
-                              +{hiddenCount}건 더보기
-                            </button>
+                      </div>
+                    </td>
+                  </tr>
+
+                  {isExpanded && (
+                    <tr className="bg-slate-50/80 dark:bg-slate-950/50">
+                      <td colSpan={totalColSpan} className="p-0 whitespace-normal">
+                        <div className="my-2 ml-6 sm:ml-10 mr-3 rounded-lg border border-slate-200 dark:border-slate-700 border-l-4 border-l-blue-500 dark:border-l-blue-400 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+                          {/* Submenu header */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 px-3.5 py-2">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+                              <span className="inline-flex items-center gap-1 font-bold text-slate-800 dark:text-slate-100">
+                                <CornerDownRight className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                                개별 지라 조정 ({g.count}건)
+                              </span>
+                              <span className="text-slate-300 dark:text-slate-600">|</span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                대표값:{' '}
+                                <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                                  {CATEGORY_META[g.verdict]?.shortLabel || g.verdict}
+                                </strong>
+                              </span>
+                              {g.individualOverrideCount > 0 && (
+                                <>
+                                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                                  <span className="font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                                    개별 변경 {g.individualOverrideCount}건
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      clearGroupIssueOverrides(g.issues.map((item) => item.uid))
+                                    }
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:underline cursor-pointer"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    모두 대표값으로
+                                  </button>
+                                </>
+                              )}
+                            </div>
+
+                            {g.issues.length > 8 && (
+                              <div className="relative flex items-center">
+                                <Search className="pointer-events-none absolute left-2 h-3 w-3 text-slate-400" />
+                                <input
+                                  type="text"
+                                  value={groupSearchQuery[rowKey] || ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setGroupSearchQuery((prev) => ({ ...prev, [rowKey]: val }));
+                                    setGroupPageMap((prev) => ({ ...prev, [rowKey]: 1 }));
+                                  }}
+                                  placeholder="키·요약·보고자 검색"
+                                  className="w-48 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-6 pr-2 py-1 text-[11px] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Submenu items */}
+                          {pagedIssues.length === 0 ? (
+                            <div className="px-4 py-6 text-center text-[11px] text-slate-500">
+                              검색 조건에 맞는 지라가 없습니다.
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                              {pagedIssues.map((item) => (
+                                <div
+                                  key={item.uid}
+                                  className={`flex flex-col gap-2 px-3.5 py-2.5 lg:flex-row lg:items-center lg:justify-between ${
+                                    item.needsReviewFlag
+                                      ? 'bg-orange-50/40 dark:bg-orange-950/15'
+                                      : item.isIndividuallyOverridden
+                                        ? 'bg-indigo-50/35 dark:bg-indigo-950/15'
+                                        : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1 space-y-0.5 pl-1">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                      <CornerDownRight className="h-3 w-3 text-slate-300 dark:text-slate-600 shrink-0" />
+                                      <a
+                                        href={getIssueKeyUrl(item.key)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-mono text-[11.5px] font-bold text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+                                      >
+                                        {item.key}
+                                      </a>
+                                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                                        [{item.service}]
+                                      </span>
+                                      <span
+                                        className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate max-w-[460px]"
+                                        title={item.summary}
+                                      >
+                                        {item.summary || '(제목 없음)'}
+                                      </span>
+                                      {item.isIndividuallyOverridden && (
+                                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400">
+                                          <span>
+                                            개별 변경 (대표:{' '}
+                                            {CATEGORY_META[item.groupVerdict]?.shortLabel ||
+                                              item.groupVerdict}
+                                            )
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setIssueVerdict(
+                                                item,
+                                                item.groupVerdict,
+                                                waterfallPassThrough
+                                              )
+                                            }
+                                            className="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline cursor-pointer"
+                                          >
+                                            되돌리기
+                                          </button>
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="pl-5 text-[11px] text-slate-500 dark:text-slate-400">
+                                      상태: {item.status || '-'} · 해결책: {item.resolution || '-'}
+                                      {item.reporter ? ` · 보고자: ${item.reporter}` : ''}
+                                      {item.needsReviewFlag && item.reviewReason && (
+                                        <span className="ml-2 text-orange-600 dark:text-orange-400 font-medium">
+                                          · {item.reviewReason}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="pl-5 lg:pl-0 shrink-0 flex items-center justify-end">
+                                    <div className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
+                                      {options.map((opt) => {
+                                        const active = isOptActive(opt.id, item.verdict);
+                                        return (
+                                          <button
+                                            key={opt.id}
+                                            type="button"
+                                            title={opt.title}
+                                            onClick={() =>
+                                              setIssueVerdict(item, opt.id, waterfallPassThrough)
+                                            }
+                                            className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                              active
+                                                ? opt.activeClass
+                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                                            }`}
+                                          >
+                                            {opt.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           )}
-                          {expanded && keysToShow.length > 6 && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setExpandedKeysMap((prev) => ({ ...prev, [rowKey]: false }));
-                              }}
-                              className="ml-1 text-[10px] font-sans font-semibold text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline cursor-pointer"
-                            >
-                              접기
-                            </button>
+
+                          {/* Submenu pagination */}
+                          {totalPages > 1 && (
+                            <div className="flex items-center justify-between border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3.5 py-2 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                              <span>
+                                총 {filteredIssues.length}건 중{' '}
+                                {(currentPage - 1) * SUBMENU_PAGE_SIZE + 1}–
+                                {Math.min(currentPage * SUBMENU_PAGE_SIZE, filteredIssues.length)}건
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={currentPage <= 1}
+                                  onClick={() =>
+                                    setGroupPageMap((prev) => ({
+                                      ...prev,
+                                      [rowKey]: Math.max(1, currentPage - 1),
+                                    }))
+                                  }
+                                  className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-0.5 font-medium disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                                >
+                                  이전
+                                </button>
+                                <span className="font-mono">
+                                  {currentPage} / {totalPages}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={currentPage >= totalPages}
+                                  onClick={() =>
+                                    setGroupPageMap((prev) => ({
+                                      ...prev,
+                                      [rowKey]: Math.min(totalPages, currentPage + 1),
+                                    }))
+                                  }
+                                  className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-0.5 font-medium disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                                >
+                                  다음
+                                </button>
+                              </div>
+                            </div>
                           )}
                         </div>
-                      </>
-                    );
-                  })()}
-                </td>
-                <td className="px-4 py-2 text-right">
-                  <div className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
-                    {options.map((opt) => {
-                      const isActive =
-                        opt.id === g.verdict ||
-                        (waterfallPassThrough === 'false' &&
-                          opt.id === 'pending' &&
-                          g.verdict !== 'duplicate' &&
-                          g.verdict !== 'not_bug' &&
-                          g.verdict !== 'unreproducible') ||
-                        (waterfallPassThrough === 'valid' &&
-                          opt.id === 'pending' &&
-                          g.verdict !== 'valid');
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          title={opt.title}
-                          onClick={() => setGroupVerdict(verdictKey, g.signature, opt.id)}
-                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                            isActive
-                              ? opt.activeClass
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </td>
-              </tr>
-            ))}
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -944,8 +1408,10 @@ export const StepCriteriaView: React.FC<StepCriteriaViewProps> = ({
 
               {hasSelectedFields ? (
                 <div className="space-y-2 pt-2">
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span>실제 값 조합 {activeView.comboGroups.length}개</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span>
+                      실제 값 조합 {activeView.comboGroups.length}개 · 행을 펼치면 개별 지라별로도 분류를 조정할 수 있습니다.
+                    </span>
                     <span><strong>확인필요</strong> 항목을 모두 지정해야 다음 단계로 이동할 수 있습니다. (미해결은 <strong>오픈이슈</strong>)</span>
                   </div>
                   {renderGroupTable(

@@ -10,7 +10,11 @@ import {
   ServiceGroupMode,
 } from './types/jira';
 import { parseDatasetConfig } from './utils/parser';
-import { createDefaultCriteriaState, runAnalysis } from './utils/engine';
+import {
+  createDefaultCriteriaState,
+  pruneStaleStep4Overrides,
+  runAnalysis,
+} from './utils/engine';
 import { createDefaultRoundConfig, validateManualRanges } from './utils/qaRounds';
 import {
   createEmptyDatasets,
@@ -521,7 +525,26 @@ export default function App() {
             result={analysis}
             criteriaState={criteriaState}
             showValidationAttempt={criteriaValidationAttempt}
-            onChangeCriteriaState={setCriteriaState}
+            onChangeCriteriaState={(next) => {
+              const pruned = pruneStaleStep4Overrides(
+                {
+                  datasets: parsedDatasets,
+                  serviceGroupMode,
+                  prefixNames,
+                  fromMonth,
+                  toMonth,
+                  dateBasis,
+                  roundConfig,
+                },
+                criteriaState,
+                next,
+                overrides
+              );
+              setCriteriaState(next);
+              if (pruned !== overrides) {
+                setOverrides(pruned);
+              }
+            }}
             canUndo={criteriaHistory.canUndo}
             canRedo={criteriaHistory.canRedo}
             undoCount={criteriaHistory.undoCount}
