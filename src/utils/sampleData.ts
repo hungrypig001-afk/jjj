@@ -87,31 +87,31 @@ AUTH-226\t2026-06-08\t2026-06-09\t2026-06-09\tBug\tClosed\tFixed\tCritical\t\t\t
 AUTH-227\t2026-06-11\t2026-06-12\t2026-06-12\tBug\tClosed\tNot a Bug\tLow\t정상동작\t\t\tauth\t\tS10\t\t강동원\t신규 기기 로그인 알림 메일 1회성 발송 확인
 AUTH-228\t2026-06-15\t2026-06-16\t2026-06-16\tBug\tClosed\tFixed\tHigh\t\t\t\tauth\t\tS11\t\t윤아영\t세션 만료 후 재로그인 리다이렉트 누락
 AUTH-229\t2026-06-17\t2026-06-18\t\tBug\tOpen\tDuplicate\tMedium\tdup\t\t\tauth\t\tS11\t\t한지민\tSSO 로그인 리다이렉트 루프 발생
-SRCH-301\t2026-01-12\t2026-01-13\t2026-01-13\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS1\t\t오세훈\t초성 검색 시 ㄱ 결과 누락 및 지연
-SRCH-302\t2026-01-15\t2026-01-16\t2026-01-16\tBug\tClosed\tDuplicate\tLow\tdup\t\t\tsearch\t\tS1\t\t오세훈\t초성 검색 누락 중복
+SRCH-301\t2026-01-12\t2026-01-13\t2026-01-13\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS1\t\t현빈\t초성 검색 시 ㄱ 결과 누락 및 지연
+SRCH-302\t2026-01-15\t2026-01-16\t2026-01-16\tBug\tClosed\tDuplicate\tLow\tdup\t\t\tsearch\t\tS1\t\t현빈\t초성 검색 누락 중복
 SRCH-303\t2026-01-20\t2026-01-21\t2026-01-21\tBug\tClosed\tNot a Bug\tLow\t정상동작\t\t\tsearch\t\tS2\t\t서현진\t신규 상품 부스팅 가중치 정상 동작 확인
-SRCH-304\t2026-01-23\t2026-01-26\t2026-01-26\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS2\t\t오세훈\t동의어 사전 반영 지연으로 결과 0건
-SRCH-305\t2026-02-02\t2026-02-03\t2026-02-03\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS3\t\t오세훈\t브랜드 다중 선택 시 AND 조건 오작동
+SRCH-304\t2026-01-23\t2026-01-26\t2026-01-26\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS2\t\t현빈\t동의어 사전 반영 지연으로 결과 0건
+SRCH-305\t2026-02-02\t2026-02-03\t2026-02-03\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS3\t\t현빈\t브랜드 다중 선택 시 AND 조건 오작동
 SRCH-306\t2026-02-05\t2026-02-06\t2026-02-06\tBug\tClosed\tDuplicate\tMedium\tdup\t\t\tsearch\t\tS3\t\t서현진\t브랜드 필터 다중선택 오류
 SRCH-307\t2026-02-09\t2026-02-10\t2026-02-10\tBug\tClosed\tInvalid\tLow\tinvalid\t\t\tsearch\t\tS3\t\t서현진\tQA 환경 더미 데이터 추천 노출 오류
-SRCH-308\t2026-02-12\t2026-02-13\t2026-02-13\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS3\t\t오세훈\t인기 검색어 캐시 만료 시 빈 목록 노출
-SRCH-309\t2026-03-09\t2026-03-10\t2026-03-10\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS5\t\t오세훈\t최근 본 상품 중복 추천 제거 누락
+SRCH-308\t2026-02-12\t2026-02-13\t2026-02-13\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS3\t\t현빈\t인기 검색어 캐시 만료 시 빈 목록 노출
+SRCH-309\t2026-03-09\t2026-03-10\t2026-03-10\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS5\t\t현빈\t최근 본 상품 중복 추천 제거 누락
 SRCH-310\t2026-03-12\t2026-03-13\t2026-03-13\tBug\tClosed\tCannot Reproduce\tMedium\t재현불가\t\t\tsearch\t\tS5\t\t서현진\t특정 브라우저 가격 필터 초기화 현상
-SRCH-311\t2026-03-17\t2026-03-18\t2026-03-18\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS6\t\t오세훈\t오타 교정 사전 업데이트 누락
+SRCH-311\t2026-03-17\t2026-03-18\t2026-03-18\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS6\t\t현빈\t오타 교정 사전 업데이트 누락
 SRCH-312\t2026-03-20\t2026-03-23\t2026-03-23\tBug\tClosed\tFixed\tMedium\t\t\t\tsearch\t\tS6\t\t서현진\t자동완성 한글 자소 분리 매칭 실패
-SRCH-313\t2026-04-02\t2026-04-03\t2026-04-03\tBug\tClosed\tFixed\tCritical\t\t\t\tsearch\tindex\tS7\t\t오세훈\t야간 증분 색인 배치 메모리 누수
+SRCH-313\t2026-04-02\t2026-04-03\t2026-04-03\tBug\tClosed\tFixed\tCritical\t\t\t\tsearch\tindex\tS7\t\t현빈\t야간 증분 색인 배치 메모리 누수
 SRCH-314\t2026-04-06\t2026-04-07\t2026-04-07\tBug\tClosed\tInvalid\tLow\t테스트오류\t\t\tsearch\t\tS7\t\t서현진\t부하테스트 트래픽 섞임으로 CTR 왜곡
-SRCH-315\t2026-04-08\t2026-04-09\t2026-04-09\tBug\tClosed\tNot a Bug\tLow\t스펙\t\t\tsearch\t\tS7\t\t오세훈\t품절 상품 하단 정렬 기준 확인
-SRCH-316\t2026-04-27\t2026-04-28\t2026-04-28\tBug\tDone\tFixed\tMedium\t\t\t\tsearch\t\tS8\t\t오세훈\t비회원 추천 API 응답 지연
+SRCH-315\t2026-04-08\t2026-04-09\t2026-04-09\tBug\tClosed\tNot a Bug\tLow\t스펙\t\t\tsearch\t\tS7\t\t현빈\t품절 상품 하단 정렬 기준 확인
+SRCH-316\t2026-04-27\t2026-04-28\t2026-04-28\tBug\tDone\tFixed\tMedium\t\t\t\tsearch\t\tS8\t\t현빈\t비회원 추천 API 응답 지연
 SRCH-317\t2026-04-29\t2026-04-30\t\tBug\tOpen\tUnresolved\tMedium\t\t\t\tsearch\t\tS8\t\t서현진\t카테고리 Depth 3 선택 시 배지 미표시
-SRCH-318\t2026-05-04\t2026-05-06\t2026-05-06\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS8\t\t오세훈\t가격 범위 필터 최댓값 입력 초기화
-SRCH-319\t2026-05-07\t2026-05-08\t2026-05-08\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS9\t\t오세훈\t한영 전환 오타 보정 실패
+SRCH-318\t2026-05-04\t2026-05-06\t2026-05-06\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS8\t\t현빈\t가격 범위 필터 최댓값 입력 초기화
+SRCH-319\t2026-05-07\t2026-05-08\t2026-05-08\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS9\t\t현빈\t한영 전환 오타 보정 실패
 SRCH-320\t2026-05-14\t2026-05-15\t2026-05-15\tBug\tClosed\tDuplicate\tMedium\t중복\t\t\tsearch\t\tS9\t\t서현진\t한영키 오타검색 오류
-SRCH-321\t2026-05-18\t2026-05-19\t2026-05-19\tBug\tClosed\tNot a Bug\tLow\t스펙\t\t\tsearch\t\tS9\t\t오세훈\t금칙어 포함 상품 미노출 정책 확인
-SRCH-322\t2026-05-21\t2026-05-22\t2026-05-22\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS9\t\t오세훈\t유사 상품 추천 중복 제거 누락
-SRCH-323\t2026-06-09\t2026-06-10\t2026-06-10\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS10\t\t오세훈\t개인화 추천 모델 배포 롤백 이슈
+SRCH-321\t2026-05-18\t2026-05-19\t2026-05-19\tBug\tClosed\tNot a Bug\tLow\t스펙\t\t\tsearch\t\tS9\t\t현빈\t금칙어 포함 상품 미노출 정책 확인
+SRCH-322\t2026-05-21\t2026-05-22\t2026-05-22\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS9\t\t현빈\t유사 상품 추천 중복 제거 누락
+SRCH-323\t2026-06-09\t2026-06-10\t2026-06-10\tBug\tDone\tFixed\tHigh\t\t\t\tsearch\t\tS10\t\t현빈\t개인화 추천 모델 배포 롤백 이슈
 SRCH-324\t2026-06-12\t2026-06-15\t2026-06-15\tBug\tClosed\tFixed\tMedium\t\t\t\tsearch\t\tS10\t\t서현진\t연관 검색어 중복 공백 표시
-SRCH-325\t2026-06-16\t2026-06-17\t2026-06-17\tBug\tClosed\tDuplicate\tLow\tdup\t\t\tsearch\t\tS11\t\t오세훈\t초성 검색 결과 누락 재발
+SRCH-325\t2026-06-16\t2026-06-17\t2026-06-17\tBug\tClosed\tDuplicate\tLow\tdup\t\t\tsearch\t\tS11\t\t현빈\t초성 검색 결과 누락 재발
 SRCH-326\t2026-06-19\t2026-06-22\t2026-06-22\tBug\tClosed\tFixed\tHigh\t\t\t\tsearch\t\tS11\t\t서현진\t모바일 음성검색 쿼리 인코딩 오류`;
 
 const SAMPLE_PART2_TSV = `${SAMPLE_HEADER}
@@ -315,7 +315,7 @@ const SAMPLE_SERVICE_SPECS_PART1: ServiceExtraSpec[] = [
     prefix: 'SRCH',
     startNum: 1001,
     component: 'search',
-    assignees: ['오세훈', '서현진'],
+    assignees: ['현빈', '서현진'],
     extraCount: 240,
     windows: [
       { sprint: 'S1', created: '2026-01-15', resolved: '2026-01-16' },

@@ -461,7 +461,7 @@ export const ROLE_META: Array<{
   { role: 'linkedIssues', label: '연결된 이슈 (Linked Issues)', koHint: '연결된 이슈 · 이슈 링크', enHint: 'Linked Issues' },
 ];
 
-export const JIRA_ISSUE_BASE_URL = 'https://naver.com/';
+export const JIRA_ISSUE_BASE_URL = 'https://kakao.atlassian.net/browse/';
 
 export function getIssueKeyUrl(key: string): string {
   return `${JIRA_ISSUE_BASE_URL}${encodeURIComponent(key.trim())}`;

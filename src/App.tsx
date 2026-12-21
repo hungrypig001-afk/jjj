@@ -28,7 +28,7 @@ import { StepCriteriaView } from './components/StepCriteriaView';
 import { StepRoundsView } from './components/StepRoundsView';
 import { StepResultsView } from './components/StepResultsView';
 
-const STORAGE_KEY = 'jiralens_workspace_v4';
+const STORAGE_KEY = 'wetajira_workspace_v4';
 
 interface SavedState {
   datasets?: DatasetConfig[];
@@ -371,9 +371,9 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f4f5f7] dark:bg-[#0b0e14] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col bg-[#e6ebf1] dark:bg-[#0b0e14] text-slate-900 dark:text-slate-100">
       {/* Clean Single-Row Top Bar with Guided 3-Step Stepper */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#121721]/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-[#f6f8fb]/95 dark:bg-[#121721]/95 backdrop-blur shadow-[0_1px_3px_rgba(24,32,44,0.05)] dark:shadow-none">
         <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6">
           {/* Brand */}
           <button
@@ -470,7 +470,7 @@ export default function App() {
 
       {/* Mobile date strip (only when data is loaded) */}
       {hasData && (
-        <div className="flex lg:hidden items-center justify-center gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121721] px-4 py-2 text-xs">
+        <div className="flex lg:hidden items-center justify-center gap-1.5 border-b border-slate-200 dark:border-slate-800 bg-[#f6f8fb] dark:bg-[#121721] px-4 py-2 text-xs">
           <input
             type="month"
             value={fromMonth}

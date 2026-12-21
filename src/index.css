@@ -10,13 +10,28 @@
 @layer base {
   :root {
     color-scheme: light;
-    --surface-canvas: #f5f6f8;
-    --surface-panel: #ffffff;
-    --surface-subtle: #f8f9fb;
-    --border-hairline: #e5e7eb;
-    --ink-primary: #111827;
-    --ink-secondary: #4b5563;
-    --ink-muted: #6b7280;
+    --surface-canvas: #e6ebf1;
+    --surface-panel: #f6f8fb;
+    --surface-subtle: #edf1f6;
+    --surface-group: #e1e6ee;
+    --surface-hover: #e7edf5;
+    --control-track: #d7dfe9;
+    --control-bg: #fcfdff;
+    --control-border: #bcc7d6;
+    --border-hairline: #c9d2df;
+    --border-soft: #dde3ec;
+    --ink-primary: #18202c;
+    --ink-secondary: #3f4c60;
+    --ink-muted: #5e6d82;
+    --accent: #335c85;
+    --accent-hover: #27496b;
+    --accent-soft: rgba(51, 92, 133, 0.09);
+    --accent-border: rgba(51, 92, 133, 0.30);
+    --slate-active: #2f435a;
+    --slate-active-hover: #243549;
+    --valid-soft: rgba(47, 133, 109, 0.09);
+    --valid-border: rgba(47, 133, 109, 0.34);
+    --card-shadow: 0 1px 3px rgba(24, 32, 44, 0.06), 0 1px 1px rgba(24, 32, 44, 0.03);
   }
 
   .dark {
@@ -51,8 +66,8 @@
 
   select,
   select option {
-    background-color: #ffffff;
-    color: #111827;
+    background-color: var(--control-bg);
+    color: var(--ink-primary);
     color-scheme: light;
   }
 
@@ -62,6 +77,197 @@
     color: #eceff4;
     color-scheme: dark;
   }
+}
+
+/* Light-mode surface hierarchy: canvas (#e6ebf1) < recessed wells/tabs (#e1e6ee/#d7dfe9) < cards (#f6f8fb) < controls/active pills (#fcfdff) */
+html:not(.dark) .bg-white {
+  background-color: var(--surface-panel);
+}
+
+html:not(.dark) .bg-white\/95 {
+  background-color: rgba(252, 253, 255, 0.98);
+}
+
+html:not(.dark) .bg-white\/75 {
+  background-color: rgba(246, 248, 251, 0.85);
+}
+
+html:not(.dark) .bg-slate-50 {
+  background-color: var(--surface-subtle);
+}
+
+html:not(.dark) .bg-slate-50\/80,
+html:not(.dark) .bg-slate-50\/75,
+html:not(.dark) .bg-slate-50\/70,
+html:not(.dark) .bg-slate-50\/60,
+html:not(.dark) .bg-slate-50\/50,
+html:not(.dark) .bg-slate-50\/40 {
+  background-color: rgba(237, 241, 246, 0.9);
+}
+
+html:not(.dark) .bg-slate-100,
+html:not(.dark) .bg-slate-100\/90,
+html:not(.dark) .bg-slate-100\/80,
+html:not(.dark) .bg-slate-100\/70 {
+  background-color: var(--surface-group);
+}
+
+html:not(.dark) .bg-slate-200\/80 {
+  background-color: #d4dce7;
+}
+
+/* Segmented tab tracks: recessed slate well for clear contrast against canvas & cards */
+html:not(.dark) .bg-slate-100.p-0\.5,
+html:not(.dark) .bg-slate-100.p-1,
+html:not(.dark) .bg-slate-200\/75,
+html:not(.dark) .bg-slate-200\/70.p-0\.5,
+html:not(.dark) .bg-slate-200\/70.p-1 {
+  background-color: var(--control-track);
+  border: 1px solid #bfc9d8;
+  box-shadow: inset 0 1px 2px rgba(24, 32, 44, 0.07);
+}
+
+/* Cards & panels: soft lifted elevation above cool-mist canvas */
+html:not(.dark) .rounded-xl.border.bg-white,
+html:not(.dark) .rounded-lg.border.bg-white:not(button):not(label):not(a) {
+  border-color: var(--border-hairline);
+  box-shadow: var(--card-shadow);
+}
+
+/* Active tab pills inside segmented controls */
+html:not(.dark) .bg-white.shadow-sm {
+  background-color: var(--control-bg);
+  color: var(--ink-primary);
+  box-shadow: 0 1px 2px rgba(24, 32, 44, 0.14), 0 0 0 1px rgba(24, 32, 44, 0.07);
+}
+
+/* Secondary / outline buttons: distinct crisp surface above cards and canvas */
+html:not(.dark) button.bg-white.border,
+html:not(.dark) label.bg-white.border,
+html:not(.dark) a.bg-white.border,
+html:not(.dark) button.bg-slate-50.border,
+html:not(.dark) button.bg-slate-50\/60.border,
+html:not(.dark) button.bg-slate-50\/70.border,
+html:not(.dark) button.border.border-slate-200:not([class^="bg-"]):not([class*=" bg-"]) {
+  background-color: var(--control-bg);
+  border-color: var(--control-border);
+  box-shadow: 0 1px 2px rgba(24, 32, 44, 0.05);
+}
+
+html:not(.dark) button.bg-white.border:hover:not(:disabled),
+html:not(.dark) label.bg-white.border:hover,
+html:not(.dark) a.bg-white.border:hover,
+html:not(.dark) button.bg-slate-50.border:hover:not(:disabled),
+html:not(.dark) button.bg-slate-50\/60.border:hover:not(:disabled),
+html:not(.dark) button.bg-slate-50\/70.border:hover:not(:disabled),
+html:not(.dark) button.border.border-slate-200:not([class^="bg-"]):not([class*=" bg-"]):hover:not(:disabled) {
+  background-color: #e9eff6;
+  border-color: #9fb0c4;
+}
+
+/* Harmonized primary & active action buttons (matches brand steel-blue #335c85 & exported HTML) */
+html:not(.dark) button.bg-blue-600,
+html:not(.dark) a.bg-blue-600 {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #fcfdff;
+  box-shadow: 0 1px 2px rgba(24, 32, 44, 0.14);
+}
+
+html:not(.dark) button.bg-blue-600:hover:not(:disabled),
+html:not(.dark) a.bg-blue-600:hover {
+  background-color: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+html:not(.dark) button.bg-slate-900,
+html:not(.dark) a.bg-slate-900 {
+  background-color: var(--slate-active);
+  border-color: var(--slate-active);
+  color: #fcfdff;
+  box-shadow: 0 1px 2px rgba(24, 32, 44, 0.14);
+}
+
+html:not(.dark) button.bg-slate-900:hover:not(:disabled),
+html:not(.dark) a.bg-slate-900:hover {
+  background-color: var(--slate-active-hover);
+  border-color: var(--slate-active-hover);
+}
+
+html:not(.dark) button.bg-orange-600 {
+  background-color: #b45d2a;
+  border-color: #b45d2a;
+  color: #fcfdff;
+}
+
+html:not(.dark) button.bg-orange-600:hover:not(:disabled) {
+  background-color: #9a4d22;
+  border-color: #9a4d22;
+}
+
+html:not(.dark) button.bg-emerald-600 {
+  background-color: #2b7a64;
+  border-color: #2b7a64;
+  color: #fcfdff;
+}
+
+html:not(.dark) button.bg-emerald-600:hover:not(:disabled) {
+  background-color: #226351;
+  border-color: #226351;
+}
+
+/* Harmonized tinted export / accent callout cards */
+html:not(.dark) button.bg-blue-50\/70.border-blue-200 {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+html:not(.dark) button.bg-blue-50\/70.border-blue-200:hover {
+  background-color: rgba(51, 92, 133, 0.15);
+  border-color: rgba(51, 92, 133, 0.45);
+}
+
+html:not(.dark) button.bg-emerald-50\/80.border-emerald-300 {
+  background-color: var(--valid-soft);
+  border-color: var(--valid-border);
+}
+
+html:not(.dark) button.bg-emerald-50\/80.border-emerald-300:hover {
+  background-color: rgba(47, 133, 109, 0.15);
+  border-color: rgba(47, 133, 109, 0.48);
+}
+
+html:not(.dark) input.bg-white,
+html:not(.dark) select.bg-white,
+html:not(.dark) textarea.bg-white,
+html:not(.dark) input.bg-slate-50,
+html:not(.dark) select.bg-slate-50 {
+  background-color: var(--control-bg);
+  border-color: var(--control-border);
+}
+
+html:not(.dark) .hover\:bg-slate-50:hover {
+  background-color: var(--surface-hover);
+}
+
+html:not(.dark) .hover\:bg-slate-100:hover,
+html:not(.dark) .hover\:bg-slate-100\/80:hover,
+html:not(.dark) .hover\:bg-slate-100\/90:hover {
+  background-color: var(--surface-group);
+}
+
+html:not(.dark) .focus\:bg-white:focus {
+  background-color: var(--control-bg);
+}
+
+html:not(.dark) .border-slate-200 {
+  border-color: var(--border-hairline);
+}
+
+html:not(.dark) .border-slate-200\/80,
+html:not(.dark) .border-slate-200\/70,
+html:not(.dark) .border-slate-100 {
+  border-color: var(--border-soft);
 }
 
 .tabular-nums,

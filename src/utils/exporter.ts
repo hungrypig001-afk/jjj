@@ -1294,44 +1294,47 @@ export function buildStandaloneHTMLReport(
 <style>
   :root{
     color-scheme:light;
-    --bg:#f5f6f8;
-    --surface:#ffffff;
-    --surface-sub:#f8f9fb;
-    --surface-group:#f3f4f6;
-    --surface-hover:#f1f3f6;
-    --seg-bg:#e5e7eb;
-    --seg-active:#ffffff;
-    --border:#e5e7eb;
-    --border-soft:#eef0f3;
-    --text:#111827;
-    --text-2:#4b5563;
-    --muted:#6b7280;
-    --zero:#cbd5e1;
-    --grid:#eef0f3;
+    --bg:#e6ebf1;
+    --surface:#f6f8fb;
+    --surface-sub:#edf1f6;
+    --surface-group:#e1e6ee;
+    --surface-hover:#e7edf5;
+    --seg-bg:#d7dfe9;
+    --seg-active:#fcfdff;
+    --border:#c9d2df;
+    --border-soft:#dde3ec;
+    --text:#18202c;
+    --text-2:#3f4c60;
+    --muted:#5e6d82;
+    --zero:#a3afbf;
+    --grid:#dce3ec;
     --accent:#335c85;
-    --accent-soft:rgba(51,92,133,0.09);
+    --accent-hover:#27496b;
+    --accent-soft:rgba(51,92,133,0.12);
+    --slate-active:#2f435a;
+    --slate-active-hover:#243549;
     --valid:#2f856d;
     --false:#b84a5e;
     --dup:#b07b3a;
     --unrep:#6e639e;
     --review:#b86b3a;
-    --pending:#94a3b8;
+    --pending:#8a96a8;
     --rate:#335c85;
-    --h-good:rgba(47,133,109,0.12);
-    --h-ok:rgba(51,92,133,0.10);
-    --h-warn:rgba(176,123,58,0.11);
-    --h-bad:rgba(184,74,94,0.11);
-    --tip-bg:rgba(255,255,255,0.98);
-    --tip-border:#e2e8f0;
-    --tip-text:#111827;
-    --tip-muted:#4b5563;
-    --tip-shadow:0 8px 24px rgba(15,23,42,0.12);
-    --card-shadow:0 1px 2px rgba(15,23,42,0.04);
+    --h-good:rgba(47,133,109,0.13);
+    --h-ok:rgba(51,92,133,0.11);
+    --h-warn:rgba(176,123,58,0.12);
+    --h-bad:rgba(184,74,94,0.12);
+    --tip-bg:rgba(252,253,255,0.98);
+    --tip-border:#bcc7d6;
+    --tip-text:#18202c;
+    --tip-muted:#3f4c60;
+    --tip-shadow:0 8px 24px rgba(24,32,44,0.14);
+    --card-shadow:0 1px 3px rgba(24,32,44,0.06),0 1px 1px rgba(24,32,44,0.03);
     --hero-glow:none;
-    --nav-bg:rgba(245,246,248,0.94);
-    --track:#e5e7eb;
-    --input-bg:#f8f9fb;
-    --input-border:#d1d5db;
+    --nav-bg:rgba(230,235,241,0.94);
+    --track:#d4dce7;
+    --input-bg:#fcfdff;
+    --input-border:#bcc7d6;
     --sb-track:transparent;
     --sb-thumb:rgba(100,116,139,0.28);
     --sb-thumb-hover:rgba(71,85,105,0.48);
@@ -1404,8 +1407,8 @@ export function buildStandaloneHTMLReport(
   .actions{display:flex;align-items:center;gap:7px;flex-shrink:0}
   .abtn{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);background:var(--surface-sub);color:var(--text);border-radius:8px;padding:7px 13px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
   .abtn:hover{background:var(--surface-hover);border-color:var(--input-border)}
-  .abtn-primary{background:var(--accent);border-color:var(--accent);color:#fff}
-  .abtn-primary:hover{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+  .abtn-primary{background:var(--accent);border-color:var(--accent);color:#fcfdff;box-shadow:0 1px 2px rgba(24,32,44,0.14)}
+  .abtn-primary:hover{background:var(--accent-hover);border-color:var(--accent-hover);color:#fcfdff}
 
   .hero-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:18px}
   .kpi{text-align:left;background:var(--surface-sub);border:1px solid var(--border-soft);border-radius:10px;padding:12px 14px;cursor:pointer;min-width:0;transition:border-color .12s,background .12s}
@@ -1440,7 +1443,11 @@ export function buildStandaloneHTMLReport(
   .svc-chip{border:1px solid var(--border);background:var(--surface);color:var(--text-2);border-radius:7px;padding:4.5px 10px;font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
   .svc-chip:hover{color:var(--text);background:var(--surface-hover);border-color:var(--input-border)}
   .svc-chip.active{background:var(--surface-group);border-color:var(--text-2);color:var(--text);font-weight:600}
-  .svc-chip.svc-active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  html:not(.dark) .svc-chip.active{background:var(--slate-active);border-color:var(--slate-active);color:#fcfdff;box-shadow:0 1px 2px rgba(24,32,44,0.14)}
+  html:not(.dark) .svc-chip.active:hover{background:var(--slate-active-hover);border-color:var(--slate-active-hover);color:#fcfdff}
+  .svc-chip.svc-active{background:var(--accent);border-color:var(--accent);color:#fcfdff;font-weight:600}
+  html:not(.dark) .svc-chip.svc-active{box-shadow:0 1px 2px rgba(24,32,44,0.14)}
+  html:not(.dark) .svc-chip.svc-active:hover{background:var(--accent-hover);border-color:var(--accent-hover);color:#fcfdff}
 
   .main{max-width:1280px;margin:0 auto;padding:22px 22px 64px;display:flex;flex-direction:column;gap:28px}
   .report-sec{scroll-margin-top:64px;display:flex;flex-direction:column;gap:14px}
@@ -1458,9 +1465,13 @@ export function buildStandaloneHTMLReport(
   .card-sub{font-size:11.5px;color:var(--muted);margin-left:6px;font-weight:400}
 
   .seg-ctrl{display:inline-flex;background:var(--seg-bg);border-radius:7px;padding:2px;gap:2px}
+  html:not(.dark) .seg-ctrl{border:1px solid #bfc9d8;box-shadow:inset 0 1px 2px rgba(24,32,44,0.07)}
   .seg-btn{border:0;background:transparent;color:var(--muted);border-radius:5px;padding:3.5px 9px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
   .seg-btn:hover{color:var(--text)}
   .seg-btn.active{background:var(--seg-active);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,0.12)}
+  html:not(.dark) .seg-btn.active{box-shadow:0 1px 2px rgba(24,32,44,0.14),0 0 0 1px rgba(24,32,44,0.07)}
+  html:not(.dark) .abtn:not(.abtn-primary),html:not(.dark) .svc-chip:not(.svc-active):not(.active),html:not(.dark) .pager-btn{background:#fcfdff;border-color:#bcc7d6;box-shadow:0 1px 2px rgba(24,32,44,0.05)}
+  html:not(.dark) .abtn:not(.abtn-primary):hover,html:not(.dark) .svc-chip:not(.svc-active):not(.active):hover,html:not(.dark) .pager-btn:hover:not(:disabled){background:#e9eff6;border-color:#9fb0c4}
 
   .grid-12{display:grid;grid-template-columns:8fr 4fr;gap:14px;align-items:stretch}
   .grid-57{display:grid;grid-template-columns:5fr 7fr;gap:14px;align-items:stretch}
@@ -1484,7 +1495,7 @@ export function buildStandaloneHTMLReport(
   .sbar-val{font-size:11px;text-align:right;color:var(--text-2);white-space:nowrap}
 
   /* Service-Grouped QA Round Cards (calm distinct panels per service) */
-  .svc-rlist{display:flex;flex-direction:column;gap:12px;padding:14px;background:var(--bg)}
+  .svc-rlist{display:flex;flex-direction:column;gap:12px;padding:14px;background:var(--surface-group)}
   .svc-rgroup{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--svc-accent,var(--accent));border-radius:8px;overflow:hidden;box-shadow:var(--card-shadow)}
   .svc-tone-0{--svc-accent:#446b94;--svc-head:rgba(68,107,148,0.08);--svc-text:#2e4e6e}
   .svc-tone-1{--svc-accent:#3c7f6f;--svc-head:rgba(60,127,111,0.08);--svc-text:#265c4f}
@@ -1586,10 +1597,21 @@ export function buildStandaloneHTMLReport(
   .report-footer{max-width:1280px;margin:0 auto;padding:0 22px 40px;font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--border);padding-top:16px}
 
   /* Floating cursor-tracking tooltip */
-  #jl-tip{position:fixed;z-index:9999;pointer-events:none;opacity:0;transform:translateY(3px);transition:opacity .08s,transform .08s;max-width:280px;background:var(--tip-bg);border:1px solid var(--tip-border);border-radius:8px;padding:8px 11px;font-size:11.5px;line-height:1.45;box-shadow:var(--tip-shadow);color:var(--tip-text)}
-  #jl-tip.show{opacity:1;transform:translateY(0)}
+  #jl-tip{position:fixed;z-index:9999;pointer-events:none;opacity:0;max-width:280px;background:var(--tip-bg);border:1px solid var(--tip-border);border-radius:8px;padding:8px 11px;font-size:11.5px;line-height:1.45;box-shadow:var(--tip-shadow);color:var(--tip-text)}
+  #jl-tip.show{opacity:1}
+  #jl-tip.rich{width:264px;max-width:264px;padding:8px 12px;backdrop-filter:blur(8px)}
   #jl-tip .t-hd{font-weight:700;color:var(--tip-text);padding-bottom:3px;margin-bottom:3px;border-bottom:1px solid var(--border-soft)}
   #jl-tip .t-ln{color:var(--tip-muted)}
+  #jl-tip .t-rhd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding-bottom:4px;margin-bottom:6px;border-bottom:1px solid var(--border-soft)}
+  #jl-tip .t-rhd b{font-size:12px;font-weight:700;color:var(--tip-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #jl-tip .t-rhd span{font-size:11px;color:var(--muted);flex-shrink:0}
+  #jl-tip .t-rows{display:flex;flex-direction:column;gap:4px;font-size:11px}
+  #jl-tip .t-kv{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  #jl-tip .t-kv .k{color:var(--tip-muted)}
+  #jl-tip .t-kv .v{font-weight:600;color:var(--tip-text);white-space:nowrap}
+  #jl-tip .t-kv .v.c-v{color:var(--valid)}
+  #jl-tip .t-kv .v.c-f{color:var(--false)}
+  #jl-tip .t-foot{margin-top:4px;padding-top:4px;border-top:1px solid var(--border-soft);font-size:10.5px;color:var(--muted)}
 
   @media(max-width:960px){
     .hero-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1746,6 +1768,7 @@ ${visibleSections.length > 0 ? `<main class="main">
         <div class="heat-legend" id="heatLegend"></div>
         <div class="seg-ctrl" id="heatModeCtrl"></div>
       </div>
+      <div id="heatNote" style="display:none;font-size:11px;color:var(--muted);padding:0 16px 8px"></div>
       <div class="twrap" id="heatWrap" style="border:1px solid var(--border);border-radius:8px"></div>
     </div>
   </section>` : ''}
@@ -1836,7 +1859,7 @@ ${visibleSections.length > 0 ? `<main class="main">
 
 <footer class="report-footer">
   <span class="mono" id="ftrMeta"></span>
-  <span>WETA JIRA · 브라우저 로컬 분석 리포트 (외부 전송 없음)</span>
+  <span>WETA JIRA · 브라우저 로컬 분석 리포트</span>
 </footer>
 
 <div id="jl-tip" role="tooltip" aria-hidden="true"></div>
@@ -1954,7 +1977,7 @@ ${visibleSections.length > 0 ? `<main class="main">
   const isDark=()=>document.documentElement.classList.contains('dark');
   const getColors=()=>isDark()
     ?{valid:'#4fa88d',falseTotal:'#c96e7d',duplicate:'#c49a5c',not_bug:'#c96e7d',unreproducible:'#9187b8',review:'#c9885c',pending:'#64748b',rate:'#6d9bc4',axis:'#8f99a8',grid:'#202736',stroke:'#151921',txt:'#eceff4',darkTxt:'#0f1217'}
-    :{valid:'#2f856d',falseTotal:'#b84a5e',duplicate:'#b07b3a',not_bug:'#b84a5e',unreproducible:'#6e639e',review:'#b86b3a',pending:'#94a3b8',rate:'#335c85',axis:'#6b7280',grid:'#eef0f3',stroke:'#ffffff',txt:'#111827',darkTxt:'#ffffff'};
+    :{valid:'#2f856d',falseTotal:'#b84a5e',duplicate:'#b07b3a',not_bug:'#b84a5e',unreproducible:'#6e639e',review:'#b86b3a',pending:'#8a96a8',rate:'#335c85',axis:'#56657a',grid:'#dce3ec',stroke:'#f6f8fb',txt:'#18202c',darkTxt:'#fcfdff'};
   const rateColor=r=>r>=75?'var(--valid)':r>=55?'var(--accent)':r>=35?'var(--dup)':'var(--false)';
 
   const priRank=lbl=>{
@@ -2249,7 +2272,8 @@ ${visibleSections.length > 0 ? `<main class="main">
       el('div',{class:'kpi-val'},[el('strong',{class:'mono',text:sc.total.toLocaleString()}),el('span',{class:'mono',text:sc.rounds.length+'개 차수'})])
     ]));
 
-    const vSub=(sc.hasPri?('높음 이상 '+sc.highValid+'건'+(sc.highOpen>0?' · 남은 '+sc.highOpen+'건':'')+' · '):'')+'확정 건 진성률 '+sc.decidedValidRate+'%';
+    const decExcl=(sc.pending+sc.review>0)?' (오픈·확인 제외)':'';
+    const vSub=(sc.hasPri?('높음 이상 '+sc.highValid+'건'+(sc.highOpen>0?' · 남은 '+sc.highOpen+'건':'')+' · '):'')+'확정 건 진성률 '+sc.decidedValidRate+'%'+decExcl;
     grid.appendChild(el(kpiTag,{type:OPTS.issueList?'button':null,class:kpiCls,title:VALID_RATE_ALL_TIP+' / '+VALID_RATE_DEC_TIP,onClick:kpiClick('valid')},[
       el('div',{class:'kpi-lbl v',text:'진성 이슈'}),
       el('div',{class:'kpi-val'},[el('strong',{class:'mono v',text:sc.valid.toLocaleString()}),el('span',{class:'mono',text:'전체의 '+sc.validRate+'%'})]),
@@ -2507,17 +2531,34 @@ ${visibleSections.length > 0 ? `<main class="main">
     const hw=document.getElementById('heatWrap');hw.textContent='';
     const lookup=new Map();
     let maxVal=1;
+    let totPend=0,totRev=0;
     DATA.services.forEach(svc=>{
       DATA.months.forEach(mon=>{
         const sl=DATA.issues.filter(i=>i.svc===svc&&i.mon===mon);
         if(!sl.length)return;
         const v=sl.filter(i=>i.cat==='valid').length;
         const ft=sl.filter(i=>FALSE_CATS.has(i.cat)).length;
-        const cell={total:sl.length,valid:v,falseTotal:ft,validRate:pct(v,sl.length),decidedValidRate:pct(v,v+ft)};
+        const rv=sl.filter(i=>i.cat==='review').length;
+        const pd=sl.filter(i=>i.cat==='pending').length;
+        totRev+=rv;totPend+=pd;
+        const cell={total:sl.length,valid:v,falseTotal:ft,review:rv,pending:pd,validRate:pct(v,sl.length),decidedValidRate:pct(v,v+ft),falseRate:pct(ft,sl.length)};
         lookup.set(svc+'::'+mon,cell);
         if(state.heatMode!=='validRate'&&cell[state.heatMode]>maxVal)maxVal=cell[state.heatMode];
       });
     });
+    const hNote=document.getElementById('heatNote');
+    if(hNote){
+      if(totPend>0||totRev>0){
+        const parts=[];
+        if(totPend>0)parts.push('오픈이슈 '+totPend.toLocaleString()+'건');
+        if(totRev>0)parts.push('확인 필요 '+totRev.toLocaleString()+'건');
+        hNote.textContent='※ 비율은 전체 대비 기준 ('+parts.join(' · ')+' 포함 — 진성+가성과 전체가 다를 수 있음)';
+        hNote.style.display='block';
+      }else{
+        hNote.textContent='';
+        hNote.style.display='none';
+      }
+    }
 
     const multiYr=new Set(DATA.months.map(m=>m.slice(0,4))).size>1;
     const tbl=el('table');
@@ -2546,11 +2587,22 @@ ${visibleSections.length > 0 ? `<main class="main">
           const a=(isDark()?0.08:0.05)+(val/maxVal)*(isDark()?0.22:0.18);
           bg=state.heatMode==='falseTotal'?'rgba(184,74,94,'+a.toFixed(2)+')':state.heatMode==='valid'?'rgba(47,133,109,'+a.toFixed(2)+')':'rgba(51,92,133,'+a.toFixed(2)+')';
         }
-        const tip=svc+' · '+m.slice(0,4)+'년 '+Number(m.slice(5))+'월\\n진성률(전체 대비) '+cell.validRate+'% ('+cell.valid+'/'+cell.total+'건)\\n진성률(확정 건 기준) '+cell.decidedValidRate+'% ('+cell.valid+'/'+(cell.valid+cell.falseTotal)+'건)\\n가성 '+cell.falseTotal+'건';
+        const tipData=JSON.stringify({
+          title:svc+' · '+(multiYr?m.slice(2,4)+'년 ':'')+Number(m.slice(5))+'월',
+          total:cell.total,
+          valid:cell.valid,
+          validRate:cell.validRate,
+          decidedValidRate:cell.decidedValidRate,
+          falseTotal:cell.falseTotal,
+          falseRate:cell.falseRate,
+          pending:cell.pending,
+          review:cell.review
+        });
+        const subTxt=state.heatMode==='validRate'?(cell.valid+'/'+cell.total+'건'):state.heatMode==='falseTotal'?('가성 '+cell.falseRate+'%'):('진성 '+cell.validRate+'%');
         tr.appendChild(el('td',{style:'padding:4px'},[
-          el('button',{type:'button',class:'h-cell',style:'background:'+bg,'data-tip':tip,onClick:()=>jumpToList({svc:svc,mon:m})},[
+          el('button',{type:'button',class:'h-cell',style:'background:'+bg,'data-tip-heat':tipData,onClick:()=>jumpToList({svc:svc,mon:m})},[
             el('div',{class:'h-pct mono',text:state.heatMode==='validRate'?val+'%':val+'건'}),
-            el('div',{class:'h-sub mono',text:state.heatMode==='validRate'?(cell.valid+'/'+cell.total+'건'):(cell.validRate+'%')})
+            el('div',{class:'h-sub mono',text:subTxt})
           ])
         ]));
       });
@@ -3106,10 +3158,42 @@ ${visibleSections.length > 0 ? `<main class="main">
   const tip=document.getElementById('jl-tip');
   let activeTipEl=null;
   function showTip(raw){
+    tip.classList.remove('rich');
     tip.textContent='';
     raw.split('\\n').filter(Boolean).forEach((ln,idx)=>{
       tip.appendChild(el('div',{class:idx===0?'t-hd':'t-ln',text:ln}));
     });
+    tip.classList.add('show');
+    tip.setAttribute('aria-hidden','false');
+  }
+  function showHeatTip(d){
+    tip.classList.add('rich');
+    tip.textContent='';
+    const undCnt=(d.pending||0)+(d.review||0);
+    tip.appendChild(el('div',{class:'t-rhd'},[
+      el('b',{text:d.title}),
+      el('span',{class:'mono',text:'전체 '+d.total+'건'})
+    ]));
+    const rows=el('div',{class:'t-rows'});
+    rows.appendChild(el('div',{class:'t-kv'},[
+      el('span',{class:'k',text:'진성률(전체 대비)'}),
+      el('span',{class:'v mono c-v',text:d.validRate+'% ('+d.valid+'/'+d.total+'건)'})
+    ]));
+    rows.appendChild(el('div',{class:'t-kv'},[
+      el('span',{class:'k',text:'진성률(확정 건'+(undCnt>0?' · 제외':'')+')'}),
+      el('span',{class:'v mono',text:d.decidedValidRate+'% ('+d.valid+'/'+(d.valid+d.falseTotal)+'건)'})
+    ]));
+    rows.appendChild(el('div',{class:'t-kv'},[
+      el('span',{class:'k',text:'가성률(전체 대비)'}),
+      el('span',{class:'v mono c-f',text:d.falseRate+'% ('+d.falseTotal+'/'+d.total+'건)'})
+    ]));
+    if(undCnt>0){
+      const undParts=[];
+      if(d.pending>0)undParts.push('오픈이슈 '+d.pending+'건');
+      if(d.review>0)undParts.push('확인 필요 '+d.review+'건');
+      rows.appendChild(el('div',{class:'t-foot',text:'미확정 포함: '+undParts.join(' · ')}));
+    }
+    tip.appendChild(rows);
     tip.classList.add('show');
     tip.setAttribute('aria-hidden','false');
   }
@@ -3123,12 +3207,21 @@ ${visibleSections.length > 0 ? `<main class="main">
   }
   function hideTip(){
     activeTipEl=null;
-    tip.classList.remove('show');
+    tip.classList.remove('show','rich');
     tip.setAttribute('aria-hidden','true');
   }
   document.addEventListener('pointermove',function(e){
-    const node=e.target&&e.target.closest?e.target.closest('[data-tip]'):null;
+    const node=e.target&&e.target.closest?e.target.closest('[data-tip-heat],[data-tip]'):null;
     if(!node){if(activeTipEl)hideTip();return;}
+    const heatRaw=node.getAttribute('data-tip-heat');
+    if(heatRaw){
+      if(node!==activeTipEl){
+        activeTipEl=node;
+        try{showHeatTip(JSON.parse(heatRaw));}catch(err){hideTip();return;}
+      }
+      placeTip(e.clientX,e.clientY);
+      return;
+    }
     const raw=node.getAttribute('data-tip');
     if(!raw){hideTip();return;}
     if(node!==activeTipEl){activeTipEl=node;showTip(raw);}

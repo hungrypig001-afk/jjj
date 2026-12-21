@@ -218,6 +218,24 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
   const [listPageSize, setListPageSize] = useState<number>(100);
   const listTableScrollRef = useRef<HTMLDivElement | null>(null);
   const [activeIssueUid, setActiveIssueUid] = useState<string | null>(null);
+  const [heatTooltip, setHeatTooltip] = useState<{
+    service: string;
+    month: string;
+    cell: AnalysisResult['serviceMonthMetrics'][number];
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setHeatTooltip(null);
+  }, [tab, summaryView, heatmapMode]);
+
+  useEffect(() => {
+    if (!heatTooltip) return;
+    const dismiss = () => setHeatTooltip(null);
+    window.addEventListener('scroll', dismiss, { passive: true, capture: true });
+    return () => window.removeEventListener('scroll', dismiss, { capture: true });
+  }, [Boolean(heatTooltip)]);
 
   const initialNavSnapshotRef = useRef({
     resultsTab: tab,
@@ -457,9 +475,9 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
     };
   }, [result]);
 
-  const axisColor = isDark ? '#94a3b8' : '#64748b';
-  const gridColor = isDark ? '#1e293b' : '#eef1f5';
-  const barStroke = isDark ? '#0f172a' : '#ffffff';
+  const axisColor = isDark ? '#94a3b8' : '#56657a';
+  const gridColor = isDark ? '#1e293b' : '#dce3ec';
+  const barStroke = isDark ? '#0f172a' : '#f6f8fb';
 
   const jumpToList = (opts: {
     service?: string;
@@ -1398,6 +1416,7 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                 </div>
                 <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
                   확정 건 진성률 {scoped.decidedValidRate}%
+                  {scoped.pending + scoped.review > 0 ? ' (오픈·확인 제외)' : ''}
                   {ops.hasPriorityData
                     ? ` · 높음 이상 ${ops.highValid}건${ops.highOpen > 0 ? ` (남은 ${ops.highOpen}건)` : ''}`
                     : ''}
@@ -2587,9 +2606,27 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
 
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    서비스 × 월별 비교
-                  </h2>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      서비스 × 월별 비교
+                    </h2>
+                    {(result.totals.pending > 0 || result.totals.review > 0) && (
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        ※ 비율은 전체 대비 기준 (
+                        {[
+                          result.totals.pending > 0
+                            ? `오픈이슈 ${result.totals.pending.toLocaleString()}건`
+                            : '',
+                          result.totals.review > 0
+                            ? `확인 필요 ${result.totals.review.toLocaleString()}건`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}{' '}
+                        포함 — 진성+가성과 전체가 다를 수 있음)
+                      </p>
+                    )}
+                  </div>
                   <div className="inline-flex self-start rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 shrink-0">
                     {(
                       [
@@ -2645,18 +2682,51 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                               ? ''
                               : heatmapMode === 'validRate'
                                 ? `${cell.valid}/${cell.total}건`
-                                : `${cell.validRate}%`;
+                                : heatmapMode === 'falseTotal'
+                                  ? `가성 ${cell.falseRate}%`
+                                  : `진성 ${cell.validRate}%`;
                             return (
                               <td key={m} className="p-1">
                                 <button
                                   type="button"
                                   disabled={!hasData}
-                                  title={
-                                    hasData && cell
-                                      ? `진성률(전체 대비) ${cell.validRate}% (${cell.valid}/${cell.total}건)\n진성률(확정 건 기준) ${cell.decidedValidRate}% (${cell.valid}/${cell.valid + cell.falseTotal}건)`
-                                      : undefined
-                                  }
-                                  onClick={() => jumpToList({ service: svc.service, month: m })}
+                                  onMouseEnter={(e) => {
+                                    if (!hasData || !cell) return;
+                                    setHeatTooltip({
+                                      service: svc.service,
+                                      month: m,
+                                      cell,
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                    });
+                                  }}
+                                  onMouseMove={(e) => {
+                                    if (!hasData || !cell) return;
+                                    setHeatTooltip({
+                                      service: svc.service,
+                                      month: m,
+                                      cell,
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                    });
+                                  }}
+                                  onMouseLeave={() => setHeatTooltip(null)}
+                                  onFocus={(e) => {
+                                    if (!hasData || !cell) return;
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    setHeatTooltip({
+                                      service: svc.service,
+                                      month: m,
+                                      cell,
+                                      x: rect.left + rect.width / 2,
+                                      y: rect.bottom,
+                                    });
+                                  }}
+                                  onBlur={() => setHeatTooltip(null)}
+                                  onClick={() => {
+                                    setHeatTooltip(null);
+                                    jumpToList({ service: svc.service, month: m });
+                                  }}
                                   style={getHeatStyle(val, hasData)}
                                   className={`w-full min-w-[78px] rounded-md px-2 py-1.5 text-center transition-opacity ${
                                     hasData
@@ -2688,6 +2758,70 @@ export const StepResultsView: React.FC<StepResultsViewProps> = ({
                     </tbody>
                   </table>
                 </div>
+
+                {heatTooltip && (() => {
+                  const { cell } = heatTooltip;
+                  const undCnt = cell.pending + cell.review;
+                  const tipW = 264;
+                  const tipH = undCnt > 0 ? 128 : 104;
+                  const left =
+                    typeof window !== 'undefined'
+                      ? Math.max(8, Math.min(heatTooltip.x + 14, window.innerWidth - tipW - 10))
+                      : heatTooltip.x + 14;
+                  const top =
+                    typeof window !== 'undefined' && heatTooltip.y + 14 + tipH > window.innerHeight - 10
+                      ? Math.max(8, heatTooltip.y - tipH - 12)
+                      : heatTooltip.y + 14;
+                  return (
+                    <div
+                      role="tooltip"
+                      style={{ left: `${left}px`, top: `${top}px` }}
+                      className="fixed z-50 pointer-events-none w-[264px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-lg backdrop-blur"
+                    >
+                      <div className="border-b border-slate-100 dark:border-slate-800 pb-1 mb-1.5 flex items-baseline justify-between gap-2">
+                        <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {heatTooltip.service} · {formatMonthHeader(heatTooltip.month)}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                          전체 {cell.total}건
+                        </span>
+                      </div>
+                      <div className="space-y-1 text-[11px]">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-slate-600 dark:text-slate-300">진성률(전체 대비)</span>
+                          <span className="font-mono font-semibold tabular-nums text-[#246956] dark:text-[#7ac0a9]">
+                            {cell.validRate}% ({cell.valid}/{cell.total}건)
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-slate-600 dark:text-slate-300">
+                            진성률(확정 건{undCnt > 0 ? ' · 제외' : ''})
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            {cell.decidedValidRate}% ({cell.valid}/{cell.valid + cell.falseTotal}건)
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-slate-600 dark:text-slate-300">가성률(전체 대비)</span>
+                          <span className="font-mono font-semibold tabular-nums text-[#923848] dark:text-[#d88d99]">
+                            {cell.falseRate}% ({cell.falseTotal}/{cell.total}건)
+                          </span>
+                        </div>
+                        {undCnt > 0 && (
+                          <div className="pt-1 mt-1 border-t border-slate-100 dark:border-slate-800 text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            미확정 포함:{' '}
+                            {[
+                              cell.pending > 0 ? `오픈이슈 ${cell.pending}건` : '',
+                              cell.review > 0 ? `확인 필요 ${cell.review}건` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
